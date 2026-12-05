@@ -36,7 +36,7 @@ Better-than-parents bets shipped:
 
 1. **FFI bindings done (2026-09-16).** `ffi.rs` + scaffolding + `cdylib`;
    `bindings/kotlin/uniffi/kharcha_core/kharcha_core.kt` (74 KB) generated
-   with uniffi-bindgen 0.32.1 — all 10 fns + 7 records + 1 enum verified.
+   with uniffi-bindgen 0.33.0 — all FFI fns + records + enums verified.
    Regen: `uniffi-bindgen generate --library ./target/debug/kharcha_core.dll --language kotlin --out-dir ./bindings/kotlin` (run from crate dir).
 2. v1.x: bank backends behind `engine::parse` (specific-first dispatch, written fresh)
 3. Corpus growth: harvest harder SMS samples from kharcha test dir + field captures

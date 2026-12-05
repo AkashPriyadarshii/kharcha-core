@@ -99,7 +99,15 @@ internal open class ForeignBytes : Structure() {
     class ByValue : ForeignBytes(), Structure.ByValue
 }
 
-// Converter for `&[u8]` / `[ByRef] bytes` arguments.
+// Converter for `&[u8]` / `[ByRef] bytes` AND `&mut [u8]` / `[ByMutRef] bytes`
+// arguments.
+//
+// Both take the identical zero-copy path: a direct `ByteBuffer`'s native
+// address is handed to Rust as a borrow for the duration of the (synchronous)
+// call. For `&mut [u8]` arguments Rust may WRITE through this pointer, and the
+// writes land directly in the caller's `ByteBuffer` — there is no read-only
+// direct-buffer distinction at the JNA layer, so callers that pass a buffer
+// they expect to stay unmodified must not use a `&mut [u8]` function.
 //
 // Only `lower` is valid — zero-copy byte buffers only flow foreign -> Rust,
 // and only in argument position. `lift`, `read`, `write`, and
@@ -109,6 +117,7 @@ internal open class ForeignBytes : Structure() {
 //
 // The provided `ByteBuffer` MUST be direct — only direct buffers have a
 // stable native address that JNA can expose via `getDirectBufferPointer`.
+// Rust borrows [position, limit); position and limit are not changed.
 // The returned `ForeignBytes.ByValue` is only valid for the duration of
 // the FFI call; the Rust side treats it as a borrow.
 internal object FfiConverterByRefBytes : FfiConverter<java.nio.ByteBuffer, ForeignBytes.ByValue> {
@@ -119,7 +128,8 @@ internal object FfiConverterByRefBytes : FfiConverter<java.nio.ByteBuffer, Forei
         fb.len = remaining
         // Zero-length direct buffers: skip getDirectBufferPointer (platform-variable behavior)
         // and pass null. The Rust side treats (null, 0) as &[].
-        fb.data = if (remaining == 0) null else com.sun.jna.Native.getDirectBufferPointer(value)
+        // getDirectBufferPointer ignores position(), so offset the pointer by it.
+        fb.data = if (remaining == 0) null else com.sun.jna.Native.getDirectBufferPointer(value)?.share(value.position().toLong())
         return fb
     }
 
@@ -261,23 +271,71 @@ interface UniffiRustCallStatusErrorHandler<E> {
     fun lift(error_buf: RustBuffer.ByValue): E;
 }
 
+/**
+ * Reusable native memory for the `RustCallStatus` out-parameter of Kotlin -> Rust calls.
+ *
+ * Every FFI function that can fail takes a pointer to a `RustCallStatus`, which Rust writes to
+ * only when the call fails. Passing a `UniffiRustCallStatus` JNA `Structure` for it means
+ * allocating the Structure (and its nested `RustBuffer` and native `Memory`) on every call, and
+ * JNA copying it to and from native memory by reflection before and after the call. That costs
+ * far more than the call itself. Instead, FFI functions take the status as a plain `Pointer` to
+ * this buffer, and a `Structure` is only built when Rust reports an error.
+ *
+ * Rust expects the caller to have set the status to success before the call, and leaves it alone
+ * when the call succeeds. One buffer per thread is enough, even when a call re-enters Rust from a
+ * callback interface on the same thread, as long as whoever reads a failure also resets the
+ * buffer (`takeFailure`). The buffer is then all zeros at every moment except between Rust
+ * writing a failure and the caller reading it, so an inner call's failure can't become the
+ * result of the call it's nested in, and a successful call reads the zeros Rust left untouched.
+ *
+ * Thread safety: each thread has its own buffer (a `ThreadLocal`), and Rust only writes to the
+ * status during the call, on the calling thread, so a buffer is never shared between threads.
+ *
+ * @suppress
+ */
+internal object UniffiRustCallStatusBuffer {
+    private val size: Int = UniffiRustCallStatus().size()
+
+    // Not `ThreadLocal.withInitial`, which needs Android API level 26.
+    private val buffer = object : ThreadLocal<com.sun.jna.Memory>() {
+        override fun initialValue() = com.sun.jna.Memory(size.toLong()).also { it.clear() }
+    }
+
+    // get() is nullable on some platforms (Android) and not on others (JDK).
+    // `!!` ensures it works in both environments.
+    // `get()` never returns a null value since we implement `initialValue()`.
+    fun get(): Pointer = buffer.get()!!
+
+    /** Copy a failed call's status out for the error handlers and reset the buffer to success. */
+    fun takeFailure(buffer: Pointer): UniffiRustCallStatus {
+        val status = UniffiRustCallStatus()
+        status.pointer.write(0, buffer.getByteArray(0, size), 0, size)
+        status.read()
+        buffer.setByte(0, UNIFFI_CALL_SUCCESS)
+        return status
+    }
+}
+
 // Helpers for calling Rust
 // In practice we usually need to be synchronized to call this safely, so it doesn't
 // synchronize itself
 
 // Call a rust function that returns a Result<>.  Pass in the Error class companion that corresponds to the Err
-private inline fun <U, E: kotlin.Exception> uniffiRustCallWithError(errorHandler: UniffiRustCallStatusErrorHandler<E>, callback: (UniffiRustCallStatus) -> U): U {
-    var status = UniffiRustCallStatus()
+//
+// `callback` receives a pointer to the `RustCallStatus` to pass to the FFI function.
+private inline fun <U, E: kotlin.Exception> uniffiRustCallWithError(errorHandler: UniffiRustCallStatusErrorHandler<E>, callback: (Pointer) -> U): U {
+    val status = UniffiRustCallStatusBuffer.get()
     val return_value = callback(status)
-    uniffiCheckCallStatus(errorHandler, status)
+    // `code` is the first field, a single byte.
+    if (status.getByte(0) != UNIFFI_CALL_SUCCESS) {
+        uniffiHandleCallError(errorHandler, UniffiRustCallStatusBuffer.takeFailure(status))
+    }
     return return_value
 }
 
-// Check UniffiRustCallStatus and throw an error if the call wasn't successful
-private fun<E: kotlin.Exception> uniffiCheckCallStatus(errorHandler: UniffiRustCallStatusErrorHandler<E>, status: UniffiRustCallStatus) {
-    if (status.isSuccess()) {
-        return
-    } else if (status.isError()) {
+// Throw the exception for a failed call's UniffiRustCallStatus
+private fun<E: kotlin.Exception> uniffiHandleCallError(errorHandler: UniffiRustCallStatusErrorHandler<E>, status: UniffiRustCallStatus): Nothing {
+    if (status.isError()) {
         throw errorHandler.lift(status.error_buf)
     } else if (status.isPanic()) {
         // when the rust code sees a panic, it tries to construct a rustbuffer
@@ -289,7 +347,7 @@ private fun<E: kotlin.Exception> uniffiCheckCallStatus(errorHandler: UniffiRustC
             throw InternalException("Rust panic")
         }
     } else {
-        throw InternalException("Unknown rust call status: $status.code")
+        throw InternalException("Unknown rust call status: ${status.code}")
     }
 }
 
@@ -306,7 +364,7 @@ object UniffiNullRustCallStatusErrorHandler: UniffiRustCallStatusErrorHandler<In
 }
 
 // Call a rust function that returns a plain value
-private inline fun <U> uniffiRustCall(callback: (UniffiRustCallStatus) -> U): U {
+private inline fun <U> uniffiRustCall(callback: (Pointer) -> U): U {
     return uniffiRustCallWithError(UniffiNullRustCallStatusErrorHandler, callback)
 }
 
@@ -317,7 +375,7 @@ internal inline fun<T> uniffiTraitInterfaceCall(
 ) {
     try {
         writeReturn(makeCall())
-    } catch(e: kotlin.Exception) {
+    } catch(e: kotlin.Throwable) {
         val err = try { e.stackTraceToString() } catch(_: Throwable) { "" }
         callStatus.code = UNIFFI_CALL_UNEXPECTED_ERROR
         callStatus.error_buf = FfiConverterString.lower(err)
@@ -332,7 +390,7 @@ internal inline fun<T, reified E: Throwable> uniffiTraitInterfaceCallWithError(
 ) {
     try {
         writeReturn(makeCall())
-    } catch(e: kotlin.Exception) {
+    } catch(e: kotlin.Throwable) {
         if (e is E) {
             callStatus.code = UNIFFI_CALL_ERROR
             callStatus.error_buf = lowerError(e)
@@ -672,21 +730,27 @@ internal object IntegrityCheckingUniffiLib {
         uniffiCheckContractApiVersion(this)
         uniffiCheckApiChecksums(this)
     }
+
+    internal fun ensureInitialized() = Unit
     external fun uniffi_kharcha_core_checksum_func_apply_filter(
+    ): Int
+    external fun uniffi_kharcha_core_checksum_func_apply_smart_rules(
     ): Int
     external fun uniffi_kharcha_core_checksum_func_categorize_merchant(
     ): Int
     external fun uniffi_kharcha_core_checksum_func_check_capture(
     ): Int
+    external fun uniffi_kharcha_core_checksum_func_detect_recurring_subscriptions(
+    ): Int
     external fun uniffi_kharcha_core_checksum_func_encode_inbox_line(
+    ): Int
+    external fun uniffi_kharcha_core_checksum_func_is_promotional_dlt_sender(
     ): Int
     external fun uniffi_kharcha_core_checksum_func_is_spam(
     ): Int
     external fun uniffi_kharcha_core_checksum_func_max_batch_items(
     ): Int
     external fun uniffi_kharcha_core_checksum_func_max_body_bytes(
-    ): Int
-    external fun uniffi_kharcha_core_checksum_func_max_sender_bytes(
     ): Int
     external fun uniffi_kharcha_core_checksum_func_normalize_merchant_text(
     ): Int
@@ -695,6 +759,8 @@ internal object IntegrityCheckingUniffiLib {
     external fun uniffi_kharcha_core_checksum_func_parse_capture(
     ): Int
     external fun uniffi_kharcha_core_checksum_func_parse_captures(
+    ): Int
+    external fun uniffi_kharcha_core_checksum_func_simplify_debts(
     ): Int
     external fun uniffi_kharcha_core_checksum_func_split_bill(
     ): Int
@@ -709,41 +775,50 @@ internal object UniffiLib {
 
     init {
         Native.register(UniffiLib::class.java, findLibraryName(componentName = "kharcha_core"))
+        uniffiEnsureInitialized()
         
     }
-    external fun uniffi_kharcha_core_fn_func_apply_filter(`f`: RustBuffer.ByValue,`rows`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+
+    internal fun ensureInitialized() = Unit
+    external fun uniffi_kharcha_core_fn_func_apply_filter(`f`: RustBuffer.ByValue,`rows`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
-    external fun uniffi_kharcha_core_fn_func_categorize_merchant(`merchant`: RustBuffer.ByValue,`rules`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_kharcha_core_fn_func_apply_smart_rules(`merchant`: RustBuffer.ByValue,`rules`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
-    external fun uniffi_kharcha_core_fn_func_check_capture(`candidateRef`: RustBuffer.ByValue,`amountPaise`: Long,`isIncome`: Byte,`txnMs`: Long,`candidateHash`: RustBuffer.ByValue,`existing`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_kharcha_core_fn_func_categorize_merchant(`merchant`: RustBuffer.ByValue,`rules`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
-    external fun uniffi_kharcha_core_fn_func_encode_inbox_line(`package`: RustBuffer.ByValue,`text`: RustBuffer.ByValue,`seenAt`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_kharcha_core_fn_func_check_capture(`candidateRef`: RustBuffer.ByValue,`amountPaise`: Long,`isIncome`: Byte,`txnMs`: Long,`candidateHash`: RustBuffer.ByValue,`existing`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
-    external fun uniffi_kharcha_core_fn_func_is_spam(`text`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_kharcha_core_fn_func_detect_recurring_subscriptions(`txns`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_kharcha_core_fn_func_encode_inbox_line(`package`: RustBuffer.ByValue,`text`: RustBuffer.ByValue,`seenAt`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_kharcha_core_fn_func_is_promotional_dlt_sender(`sender`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): Byte
-    external fun uniffi_kharcha_core_fn_func_max_batch_items(uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_kharcha_core_fn_func_is_spam(`text`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): Byte
+    external fun uniffi_kharcha_core_fn_func_max_batch_items(uniffi_out_err: Pointer, 
     ): Long
-    external fun uniffi_kharcha_core_fn_func_max_body_bytes(uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_kharcha_core_fn_func_max_body_bytes(uniffi_out_err: Pointer, 
     ): Long
-    external fun uniffi_kharcha_core_fn_func_max_sender_bytes(uniffi_out_err: UniffiRustCallStatus, 
-    ): Long
-    external fun uniffi_kharcha_core_fn_func_normalize_merchant_text(`raw`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_kharcha_core_fn_func_normalize_merchant_text(`raw`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
-    external fun uniffi_kharcha_core_fn_func_parse_amount(`text`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_kharcha_core_fn_func_parse_amount(`text`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
-    external fun uniffi_kharcha_core_fn_func_parse_capture(`smsBody`: RustBuffer.ByValue,`sender`: RustBuffer.ByValue,`timestampMs`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_kharcha_core_fn_func_parse_capture(`smsBody`: RustBuffer.ByValue,`sender`: RustBuffer.ByValue,`timestampMs`: Long,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
-    external fun uniffi_kharcha_core_fn_func_parse_captures(`items`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_kharcha_core_fn_func_parse_captures(`items`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
-    external fun uniffi_kharcha_core_fn_func_split_bill(`totalPaise`: Long,`count`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_kharcha_core_fn_func_simplify_debts(`balances`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
-    external fun ffi_kharcha_core_rustbuffer_alloc(`size`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_kharcha_core_fn_func_split_bill(`totalPaise`: Long,`count`: Long,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
-    external fun ffi_kharcha_core_rustbuffer_from_bytes(`bytes`: ForeignBytes.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    external fun ffi_kharcha_core_rustbuffer_alloc(`size`: Long,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
-    external fun ffi_kharcha_core_rustbuffer_free(`buf`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    external fun ffi_kharcha_core_rustbuffer_from_bytes(`bytes`: ForeignBytes.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun ffi_kharcha_core_rustbuffer_free(`buf`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): Unit
-    external fun ffi_kharcha_core_rustbuffer_reserve(`buf`: RustBuffer.ByValue,`additional`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    external fun ffi_kharcha_core_rustbuffer_reserve(`buf`: RustBuffer.ByValue,`additional`: Long,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
     external fun ffi_kharcha_core_rust_future_poll_u8(`handle`: Long,`callback`: UniffiRustFutureContinuationCallback,`callbackData`: Long,
     ): Unit
@@ -751,7 +826,7 @@ internal object UniffiLib {
     ): Unit
     external fun ffi_kharcha_core_rust_future_free_u8(`handle`: Long,
     ): Unit
-    external fun ffi_kharcha_core_rust_future_complete_u8(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    external fun ffi_kharcha_core_rust_future_complete_u8(`handle`: Long,uniffi_out_err: Pointer, 
     ): Int
     external fun ffi_kharcha_core_rust_future_poll_i8(`handle`: Long,`callback`: UniffiRustFutureContinuationCallback,`callbackData`: Long,
     ): Unit
@@ -759,7 +834,7 @@ internal object UniffiLib {
     ): Unit
     external fun ffi_kharcha_core_rust_future_free_i8(`handle`: Long,
     ): Unit
-    external fun ffi_kharcha_core_rust_future_complete_i8(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    external fun ffi_kharcha_core_rust_future_complete_i8(`handle`: Long,uniffi_out_err: Pointer, 
     ): Byte
     external fun ffi_kharcha_core_rust_future_poll_u16(`handle`: Long,`callback`: UniffiRustFutureContinuationCallback,`callbackData`: Long,
     ): Unit
@@ -767,7 +842,7 @@ internal object UniffiLib {
     ): Unit
     external fun ffi_kharcha_core_rust_future_free_u16(`handle`: Long,
     ): Unit
-    external fun ffi_kharcha_core_rust_future_complete_u16(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    external fun ffi_kharcha_core_rust_future_complete_u16(`handle`: Long,uniffi_out_err: Pointer, 
     ): Int
     external fun ffi_kharcha_core_rust_future_poll_i16(`handle`: Long,`callback`: UniffiRustFutureContinuationCallback,`callbackData`: Long,
     ): Unit
@@ -775,7 +850,7 @@ internal object UniffiLib {
     ): Unit
     external fun ffi_kharcha_core_rust_future_free_i16(`handle`: Long,
     ): Unit
-    external fun ffi_kharcha_core_rust_future_complete_i16(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    external fun ffi_kharcha_core_rust_future_complete_i16(`handle`: Long,uniffi_out_err: Pointer, 
     ): Short
     external fun ffi_kharcha_core_rust_future_poll_u32(`handle`: Long,`callback`: UniffiRustFutureContinuationCallback,`callbackData`: Long,
     ): Unit
@@ -783,7 +858,7 @@ internal object UniffiLib {
     ): Unit
     external fun ffi_kharcha_core_rust_future_free_u32(`handle`: Long,
     ): Unit
-    external fun ffi_kharcha_core_rust_future_complete_u32(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    external fun ffi_kharcha_core_rust_future_complete_u32(`handle`: Long,uniffi_out_err: Pointer, 
     ): Int
     external fun ffi_kharcha_core_rust_future_poll_i32(`handle`: Long,`callback`: UniffiRustFutureContinuationCallback,`callbackData`: Long,
     ): Unit
@@ -791,7 +866,7 @@ internal object UniffiLib {
     ): Unit
     external fun ffi_kharcha_core_rust_future_free_i32(`handle`: Long,
     ): Unit
-    external fun ffi_kharcha_core_rust_future_complete_i32(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    external fun ffi_kharcha_core_rust_future_complete_i32(`handle`: Long,uniffi_out_err: Pointer, 
     ): Int
     external fun ffi_kharcha_core_rust_future_poll_u64(`handle`: Long,`callback`: UniffiRustFutureContinuationCallback,`callbackData`: Long,
     ): Unit
@@ -799,7 +874,7 @@ internal object UniffiLib {
     ): Unit
     external fun ffi_kharcha_core_rust_future_free_u64(`handle`: Long,
     ): Unit
-    external fun ffi_kharcha_core_rust_future_complete_u64(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    external fun ffi_kharcha_core_rust_future_complete_u64(`handle`: Long,uniffi_out_err: Pointer, 
     ): Long
     external fun ffi_kharcha_core_rust_future_poll_i64(`handle`: Long,`callback`: UniffiRustFutureContinuationCallback,`callbackData`: Long,
     ): Unit
@@ -807,7 +882,7 @@ internal object UniffiLib {
     ): Unit
     external fun ffi_kharcha_core_rust_future_free_i64(`handle`: Long,
     ): Unit
-    external fun ffi_kharcha_core_rust_future_complete_i64(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    external fun ffi_kharcha_core_rust_future_complete_i64(`handle`: Long,uniffi_out_err: Pointer, 
     ): Long
     external fun ffi_kharcha_core_rust_future_poll_f32(`handle`: Long,`callback`: UniffiRustFutureContinuationCallback,`callbackData`: Long,
     ): Unit
@@ -815,7 +890,7 @@ internal object UniffiLib {
     ): Unit
     external fun ffi_kharcha_core_rust_future_free_f32(`handle`: Long,
     ): Unit
-    external fun ffi_kharcha_core_rust_future_complete_f32(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    external fun ffi_kharcha_core_rust_future_complete_f32(`handle`: Long,uniffi_out_err: Pointer, 
     ): Float
     external fun ffi_kharcha_core_rust_future_poll_f64(`handle`: Long,`callback`: UniffiRustFutureContinuationCallback,`callbackData`: Long,
     ): Unit
@@ -823,7 +898,7 @@ internal object UniffiLib {
     ): Unit
     external fun ffi_kharcha_core_rust_future_free_f64(`handle`: Long,
     ): Unit
-    external fun ffi_kharcha_core_rust_future_complete_f64(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    external fun ffi_kharcha_core_rust_future_complete_f64(`handle`: Long,uniffi_out_err: Pointer, 
     ): Double
     external fun ffi_kharcha_core_rust_future_poll_rust_buffer(`handle`: Long,`callback`: UniffiRustFutureContinuationCallback,`callbackData`: Long,
     ): Unit
@@ -831,7 +906,7 @@ internal object UniffiLib {
     ): Unit
     external fun ffi_kharcha_core_rust_future_free_rust_buffer(`handle`: Long,
     ): Unit
-    external fun ffi_kharcha_core_rust_future_complete_rust_buffer(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    external fun ffi_kharcha_core_rust_future_complete_rust_buffer(`handle`: Long,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
     external fun ffi_kharcha_core_rust_future_poll_void(`handle`: Long,`callback`: UniffiRustFutureContinuationCallback,`callbackData`: Long,
     ): Unit
@@ -839,7 +914,7 @@ internal object UniffiLib {
     ): Unit
     external fun ffi_kharcha_core_rust_future_free_void(`handle`: Long,
     ): Unit
-    external fun ffi_kharcha_core_rust_future_complete_void(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    external fun ffi_kharcha_core_rust_future_complete_void(`handle`: Long,uniffi_out_err: Pointer, 
     ): Unit
 
         
@@ -847,7 +922,7 @@ internal object UniffiLib {
 
 private fun uniffiCheckContractApiVersion(lib: IntegrityCheckingUniffiLib) {
     // Get the bindings contract version from our ComponentInterface
-    val bindings_contract_version = 30
+    val bindings_contract_version = 33
     // Get the scaffolding contract version by calling the into the dylib
     val scaffolding_contract_version = lib.ffi_kharcha_core_uniffi_contract_version()
     if (bindings_contract_version != scaffolding_contract_version) {
@@ -856,43 +931,52 @@ private fun uniffiCheckContractApiVersion(lib: IntegrityCheckingUniffiLib) {
 }
 @Suppress("UNUSED_PARAMETER")
 private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
-    if ((lib.uniffi_kharcha_core_checksum_func_apply_filter() and 0xFFFF) != 30064) {
+    if ((lib.uniffi_kharcha_core_checksum_func_apply_filter() and 0xFFFF) != 7142) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_kharcha_core_checksum_func_categorize_merchant() and 0xFFFF) != 30557) {
+    if ((lib.uniffi_kharcha_core_checksum_func_apply_smart_rules() and 0xFFFF) != 13009) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_kharcha_core_checksum_func_check_capture() and 0xFFFF) != 6990) {
+    if ((lib.uniffi_kharcha_core_checksum_func_categorize_merchant() and 0xFFFF) != 49224) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_kharcha_core_checksum_func_encode_inbox_line() and 0xFFFF) != 49241) {
+    if ((lib.uniffi_kharcha_core_checksum_func_check_capture() and 0xFFFF) != 42583) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_kharcha_core_checksum_func_is_spam() and 0xFFFF) != 6271) {
+    if ((lib.uniffi_kharcha_core_checksum_func_detect_recurring_subscriptions() and 0xFFFF) != 45957) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_kharcha_core_checksum_func_max_batch_items() and 0xFFFF) != 42144) {
+    if ((lib.uniffi_kharcha_core_checksum_func_encode_inbox_line() and 0xFFFF) != 41904) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_kharcha_core_checksum_func_max_body_bytes() and 0xFFFF) != 44677) {
+    if ((lib.uniffi_kharcha_core_checksum_func_is_promotional_dlt_sender() and 0xFFFF) != 19326) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_kharcha_core_checksum_func_max_sender_bytes() and 0xFFFF) != 62037) {
+    if ((lib.uniffi_kharcha_core_checksum_func_is_spam() and 0xFFFF) != 29963) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_kharcha_core_checksum_func_normalize_merchant_text() and 0xFFFF) != 42102) {
+    if ((lib.uniffi_kharcha_core_checksum_func_max_batch_items() and 0xFFFF) != 16934) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_kharcha_core_checksum_func_parse_amount() and 0xFFFF) != 46024) {
+    if ((lib.uniffi_kharcha_core_checksum_func_max_body_bytes() and 0xFFFF) != 16165) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_kharcha_core_checksum_func_parse_capture() and 0xFFFF) != 56026) {
+    if ((lib.uniffi_kharcha_core_checksum_func_normalize_merchant_text() and 0xFFFF) != 57215) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_kharcha_core_checksum_func_parse_captures() and 0xFFFF) != 18695) {
+    if ((lib.uniffi_kharcha_core_checksum_func_parse_amount() and 0xFFFF) != 57957) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_kharcha_core_checksum_func_split_bill() and 0xFFFF) != 15244) {
+    if ((lib.uniffi_kharcha_core_checksum_func_parse_capture() and 0xFFFF) != 7882) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_kharcha_core_checksum_func_parse_captures() and 0xFFFF) != 47514) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_kharcha_core_checksum_func_simplify_debts() and 0xFFFF) != 39074) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_kharcha_core_checksum_func_split_bill() and 0xFFFF) != 37432) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
 }
@@ -901,10 +985,10 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
  * @suppress
  */
 public fun uniffiEnsureInitialized() {
-    IntegrityCheckingUniffiLib
-    // UniffiLib() initialized as objects are used, but we still need to explicitly
-    // reference it so initialization across crates works as expected.
-    UniffiLib
+    // Call arbitrary methods on IntegrityCheckingUniffiLib and UniffiLib to ensure that
+    // their init blocks run. This ensures initialization across crates works as expected.
+    IntegrityCheckingUniffiLib.ensureInitialized()
+    UniffiLib.ensureInitialized()
 }
 
 // Async support
@@ -987,6 +1071,52 @@ object UniffiWithHandle
  * @suppress
  * */
 object NoHandle
+
+/**
+ * @suppress
+ */
+public object FfiConverterUInt: FfiConverter<UInt, Int> {
+    override fun lift(value: Int): UInt {
+        return value.toUInt()
+    }
+
+    override fun read(buf: ByteBuffer): UInt {
+        return lift(buf.getInt())
+    }
+
+    override fun lower(value: UInt): Int {
+        return value.toInt()
+    }
+
+    override fun allocationSize(value: UInt) = 4UL
+
+    override fun write(value: UInt, buf: ByteBuffer) {
+        buf.putInt(value.toInt())
+    }
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterInt: FfiConverter<Int, Int> {
+    override fun lift(value: Int): Int {
+        return value
+    }
+
+    override fun read(buf: ByteBuffer): Int {
+        return buf.getInt()
+    }
+
+    override fun lower(value: Int): Int {
+        return value
+    }
+
+    override fun allocationSize(value: Int) = 4UL
+
+    override fun write(value: Int, buf: ByteBuffer) {
+        buf.putInt(value)
+    }
+}
 
 /**
  * @suppress
@@ -1117,6 +1247,47 @@ public object FfiConverterString: FfiConverter<String, RustBuffer.ByValue> {
 
 
 /**
+ * One balance input entry for offline debt simplification.
+ */
+data class BalanceInput (
+    var `name`: kotlin.String
+    , 
+    var `netBalancePaise`: kotlin.Long
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeBalanceInput: FfiConverterRustBuffer<BalanceInput> {
+    override fun read(buf: ByteBuffer): BalanceInput {
+        return BalanceInput(
+            FfiConverterString.read(buf),
+            FfiConverterLong.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: BalanceInput) = (
+            FfiConverterString.allocationSize(value.`name`) +
+            FfiConverterLong.allocationSize(value.`netBalancePaise`)
+    )
+
+    override fun write(value: BalanceInput, buf: ByteBuffer) {
+            FfiConverterString.write(value.`name`, buf)
+            FfiConverterLong.write(value.`netBalancePaise`, buf)
+    }
+}
+
+
+
+/**
  * One batch-drain item (uniffi has no tuples).
  */
 data class CaptureInput (
@@ -1157,6 +1328,52 @@ public object FfiConverterTypeCaptureInput: FfiConverterRustBuffer<CaptureInput>
             FfiConverterString.write(value.`body`, buf)
             FfiConverterString.write(value.`sender`, buf)
             FfiConverterLong.write(value.`timestampMs`, buf)
+    }
+}
+
+
+
+/**
+ * A simplified debt transfer from debtor to creditor.
+ */
+data class DebtSettlement (
+    var `debtor`: kotlin.String
+    , 
+    var `creditor`: kotlin.String
+    , 
+    var `amountPaise`: kotlin.Long
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeDebtSettlement: FfiConverterRustBuffer<DebtSettlement> {
+    override fun read(buf: ByteBuffer): DebtSettlement {
+        return DebtSettlement(
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterLong.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: DebtSettlement) = (
+            FfiConverterString.allocationSize(value.`debtor`) +
+            FfiConverterString.allocationSize(value.`creditor`) +
+            FfiConverterLong.allocationSize(value.`amountPaise`)
+    )
+
+    override fun write(value: DebtSettlement, buf: ByteBuffer) {
+            FfiConverterString.write(value.`debtor`, buf)
+            FfiConverterString.write(value.`creditor`, buf)
+            FfiConverterLong.write(value.`amountPaise`, buf)
     }
 }
 
@@ -1258,6 +1475,10 @@ data class ParsedPayment (
     var `bankName`: kotlin.String?
     , 
     var `needsReview`: kotlin.Boolean
+    , 
+    var `paymentMethod`: kotlin.String?
+    , 
+    var `note`: kotlin.String?
     
 ){
     
@@ -1282,6 +1503,8 @@ public object FfiConverterTypeParsedPayment: FfiConverterRustBuffer<ParsedPaymen
             FfiConverterOptionalString.read(buf),
             FfiConverterOptionalString.read(buf),
             FfiConverterBoolean.read(buf),
+            FfiConverterOptionalString.read(buf),
+            FfiConverterOptionalString.read(buf),
         )
     }
 
@@ -1293,7 +1516,9 @@ public object FfiConverterTypeParsedPayment: FfiConverterRustBuffer<ParsedPaymen
             FfiConverterOptionalLong.allocationSize(value.`balancePaise`) +
             FfiConverterOptionalString.allocationSize(value.`accountMask`) +
             FfiConverterOptionalString.allocationSize(value.`bankName`) +
-            FfiConverterBoolean.allocationSize(value.`needsReview`)
+            FfiConverterBoolean.allocationSize(value.`needsReview`) +
+            FfiConverterOptionalString.allocationSize(value.`paymentMethod`) +
+            FfiConverterOptionalString.allocationSize(value.`note`)
     )
 
     override fun write(value: ParsedPayment, buf: ByteBuffer) {
@@ -1305,14 +1530,16 @@ public object FfiConverterTypeParsedPayment: FfiConverterRustBuffer<ParsedPaymen
             FfiConverterOptionalString.write(value.`accountMask`, buf)
             FfiConverterOptionalString.write(value.`bankName`, buf)
             FfiConverterBoolean.write(value.`needsReview`, buf)
+            FfiConverterOptionalString.write(value.`paymentMethod`, buf)
+            FfiConverterOptionalString.write(value.`note`, buf)
     }
 }
 
 
 
 /**
- * A parsed capture with provenance: sender + timestamp + content hash travel
- * WITH the payment, not in a sidecar inbox line.
+ * A parsed capture with provenance. Mirrors the legacy Kotlin parser's `ParsedTransaction`:
+ * sender + timestamp travel WITH the payment, not in a sidecar inbox line.
  */
 data class ParsedTransaction (
     var `payment`: ParsedPayment
@@ -1334,8 +1561,8 @@ data class ParsedTransaction (
      * (`HDFCBK`) and a push package (`com.gpay`) for one payment would
      * otherwise never hash equal, killing the cross-channel gate. Refs are
      * unique per payment, so same-body collisions across senders need an
-     * identical ref too — except ref-less duplicates far apart in time,
-     * which merge (accepted, documented).
+     * identical ref too. The dedupe hash gate is window-bound (dedupe.rs),
+     * so ref-less duplicates far apart in time survive as real payments.
      */
     var `contentHash`: kotlin.ULong
     
@@ -1373,6 +1600,113 @@ public object FfiConverterTypeParsedTransaction: FfiConverterRustBuffer<ParsedTr
             FfiConverterString.write(value.`sender`, buf)
             FfiConverterLong.write(value.`timestampMs`, buf)
             FfiConverterULong.write(value.`contentHash`, buf)
+    }
+}
+
+
+
+/**
+ * Minimal transaction input for recurring cadence detection.
+ */
+data class RecurringInput (
+    var `merchant`: kotlin.String
+    , 
+    var `amountPaise`: kotlin.Long
+    , 
+    var `timestampMs`: kotlin.Long
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeRecurringInput: FfiConverterRustBuffer<RecurringInput> {
+    override fun read(buf: ByteBuffer): RecurringInput {
+        return RecurringInput(
+            FfiConverterString.read(buf),
+            FfiConverterLong.read(buf),
+            FfiConverterLong.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: RecurringInput) = (
+            FfiConverterString.allocationSize(value.`merchant`) +
+            FfiConverterLong.allocationSize(value.`amountPaise`) +
+            FfiConverterLong.allocationSize(value.`timestampMs`)
+    )
+
+    override fun write(value: RecurringInput, buf: ByteBuffer) {
+            FfiConverterString.write(value.`merchant`, buf)
+            FfiConverterLong.write(value.`amountPaise`, buf)
+            FfiConverterLong.write(value.`timestampMs`, buf)
+    }
+}
+
+
+
+/**
+ * A detected recurring subscription.
+ */
+data class RecurringSubscription (
+    var `merchant`: kotlin.String
+    , 
+    var `amountPaise`: kotlin.Long
+    , 
+    var `cadence`: Cadence
+    , 
+    var `occurrences`: kotlin.UInt
+    , 
+    var `lastTimestampMs`: kotlin.Long
+    , 
+    var `nextExpectedMs`: kotlin.Long
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeRecurringSubscription: FfiConverterRustBuffer<RecurringSubscription> {
+    override fun read(buf: ByteBuffer): RecurringSubscription {
+        return RecurringSubscription(
+            FfiConverterString.read(buf),
+            FfiConverterLong.read(buf),
+            FfiConverterTypeCadence.read(buf),
+            FfiConverterUInt.read(buf),
+            FfiConverterLong.read(buf),
+            FfiConverterLong.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: RecurringSubscription) = (
+            FfiConverterString.allocationSize(value.`merchant`) +
+            FfiConverterLong.allocationSize(value.`amountPaise`) +
+            FfiConverterTypeCadence.allocationSize(value.`cadence`) +
+            FfiConverterUInt.allocationSize(value.`occurrences`) +
+            FfiConverterLong.allocationSize(value.`lastTimestampMs`) +
+            FfiConverterLong.allocationSize(value.`nextExpectedMs`)
+    )
+
+    override fun write(value: RecurringSubscription, buf: ByteBuffer) {
+            FfiConverterString.write(value.`merchant`, buf)
+            FfiConverterLong.write(value.`amountPaise`, buf)
+            FfiConverterTypeCadence.write(value.`cadence`, buf)
+            FfiConverterUInt.write(value.`occurrences`, buf)
+            FfiConverterLong.write(value.`lastTimestampMs`, buf)
+            FfiConverterLong.write(value.`nextExpectedMs`, buf)
     }
 }
 
@@ -1428,6 +1762,108 @@ public object FfiConverterTypeRule: FfiConverterRustBuffer<Rule> {
             FfiConverterString.write(value.`pattern`, buf)
             FfiConverterString.write(value.`ruleType`, buf)
             FfiConverterOptionalLong.write(value.`categoryId`, buf)
+    }
+}
+
+
+
+/**
+ * Result of applying the highest-priority matching smart rule.
+ */
+data class RuleMatch (
+    var `ruleId`: kotlin.String
+    , 
+    var `category`: kotlin.String?
+    , 
+    var `normalizedMerchant`: kotlin.String?
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeRuleMatch: FfiConverterRustBuffer<RuleMatch> {
+    override fun read(buf: ByteBuffer): RuleMatch {
+        return RuleMatch(
+            FfiConverterString.read(buf),
+            FfiConverterOptionalString.read(buf),
+            FfiConverterOptionalString.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: RuleMatch) = (
+            FfiConverterString.allocationSize(value.`ruleId`) +
+            FfiConverterOptionalString.allocationSize(value.`category`) +
+            FfiConverterOptionalString.allocationSize(value.`normalizedMerchant`)
+    )
+
+    override fun write(value: RuleMatch, buf: ByteBuffer) {
+            FfiConverterString.write(value.`ruleId`, buf)
+            FfiConverterOptionalString.write(value.`category`, buf)
+            FfiConverterOptionalString.write(value.`normalizedMerchant`, buf)
+    }
+}
+
+
+
+/**
+ * A user-defined or preset smart rule.
+ */
+data class SmartRule (
+    var `id`: kotlin.String
+    , 
+    var `condition`: RuleCondition
+    , 
+    var `category`: kotlin.String?
+    , 
+    var `normalizedMerchant`: kotlin.String?
+    , 
+    var `priority`: kotlin.Int
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeSmartRule: FfiConverterRustBuffer<SmartRule> {
+    override fun read(buf: ByteBuffer): SmartRule {
+        return SmartRule(
+            FfiConverterString.read(buf),
+            FfiConverterTypeRuleCondition.read(buf),
+            FfiConverterOptionalString.read(buf),
+            FfiConverterOptionalString.read(buf),
+            FfiConverterInt.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: SmartRule) = (
+            FfiConverterString.allocationSize(value.`id`) +
+            FfiConverterTypeRuleCondition.allocationSize(value.`condition`) +
+            FfiConverterOptionalString.allocationSize(value.`category`) +
+            FfiConverterOptionalString.allocationSize(value.`normalizedMerchant`) +
+            FfiConverterInt.allocationSize(value.`priority`)
+    )
+
+    override fun write(value: SmartRule, buf: ByteBuffer) {
+            FfiConverterString.write(value.`id`, buf)
+            FfiConverterTypeRuleCondition.write(value.`condition`, buf)
+            FfiConverterOptionalString.write(value.`category`, buf)
+            FfiConverterOptionalString.write(value.`normalizedMerchant`, buf)
+            FfiConverterInt.write(value.`priority`, buf)
     }
 }
 
@@ -1595,6 +2031,44 @@ public object FfiConverterTypeTxRow: FfiConverterRustBuffer<TxRow> {
 
 
 /**
+ * Detected billing cadence.
+ */
+
+enum class Cadence {
+    
+    WEEKLY,
+    MONTHLY,
+    YEARLY;
+
+    
+
+
+    companion object
+}
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeCadence: FfiConverterRustBuffer<Cadence> {
+    override fun read(buf: ByteBuffer) = try {
+        Cadence.values()[buf.getInt() - 1]
+    } catch (e: IndexOutOfBoundsException) {
+        throw RuntimeException("invalid enum value, something is very wrong!!", e)
+    }
+
+    override fun allocationSize(value: Cadence) = 4UL
+
+    override fun write(value: Cadence, buf: ByteBuffer) {
+        buf.putInt(value.ordinal + 1)
+    }
+}
+
+
+
+
+
+/**
  * Caller applies the storage side-effect (insert row / write ref onto row id).
  */
 sealed class CaptureDecision {
@@ -1663,6 +2137,116 @@ public object FfiConverterTypeCaptureDecision : FfiConverterRustBuffer<CaptureDe
             is CaptureDecision.Skip -> {
                 buf.putInt(2)
                 FfiConverterBoolean.write(value.`backfillRef`, buf)
+                Unit
+            }
+        }.let { /* this makes the `when` an expression, which ensures it is exhaustive */ }
+    }
+}
+
+
+
+
+
+/**
+ * Condition to match against a merchant name (case-insensitive).
+ */
+sealed class RuleCondition {
+    
+    data class Contains(
+        val `text`: kotlin.String) : RuleCondition()
+        
+    {
+        
+
+        companion object
+    }
+    
+    data class StartsWith(
+        val `prefix`: kotlin.String) : RuleCondition()
+        
+    {
+        
+
+        companion object
+    }
+    
+    data class Exact(
+        val `text`: kotlin.String) : RuleCondition()
+        
+    {
+        
+
+        companion object
+    }
+    
+
+    
+
+    
+    
+
+
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeRuleCondition : FfiConverterRustBuffer<RuleCondition>{
+    override fun read(buf: ByteBuffer): RuleCondition {
+        return when(buf.getInt()) {
+            1 -> RuleCondition.Contains(
+                FfiConverterString.read(buf),
+                )
+            2 -> RuleCondition.StartsWith(
+                FfiConverterString.read(buf),
+                )
+            3 -> RuleCondition.Exact(
+                FfiConverterString.read(buf),
+                )
+            else -> throw RuntimeException("invalid enum value, something is very wrong!!")
+        }
+    }
+
+    override fun allocationSize(value: RuleCondition): ULong = when(value) {
+        is RuleCondition.Contains -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterString.allocationSize(value.`text`)
+            )
+        }
+        is RuleCondition.StartsWith -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterString.allocationSize(value.`prefix`)
+            )
+        }
+        is RuleCondition.Exact -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterString.allocationSize(value.`text`)
+            )
+        }
+    }
+
+    override fun write(value: RuleCondition, buf: ByteBuffer) {
+        when(value) {
+            is RuleCondition.Contains -> {
+                buf.putInt(1)
+                FfiConverterString.write(value.`text`, buf)
+                Unit
+            }
+            is RuleCondition.StartsWith -> {
+                buf.putInt(2)
+                FfiConverterString.write(value.`prefix`, buf)
+                Unit
+            }
+            is RuleCondition.Exact -> {
+                buf.putInt(3)
+                FfiConverterString.write(value.`text`, buf)
                 Unit
             }
         }.let { /* this makes the `when` an expression, which ensures it is exhaustive */ }
@@ -1869,6 +2453,38 @@ public object FfiConverterOptionalTypeRule: FfiConverterRustBuffer<Rule?> {
 /**
  * @suppress
  */
+public object FfiConverterOptionalTypeRuleMatch: FfiConverterRustBuffer<RuleMatch?> {
+    override fun read(buf: ByteBuffer): RuleMatch? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterTypeRuleMatch.read(buf)
+    }
+
+    override fun allocationSize(value: RuleMatch?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterTypeRuleMatch.allocationSize(value)
+        }
+    }
+
+    override fun write(value: RuleMatch?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterTypeRuleMatch.write(value, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
 public object FfiConverterSequenceLong: FfiConverterRustBuffer<List<kotlin.Long>> {
     override fun read(buf: ByteBuffer): List<kotlin.Long> {
         val len = buf.getInt()
@@ -1887,6 +2503,34 @@ public object FfiConverterSequenceLong: FfiConverterRustBuffer<List<kotlin.Long>
         buf.putInt(value.size)
         value.iterator().forEach {
             FfiConverterLong.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceTypeBalanceInput: FfiConverterRustBuffer<List<BalanceInput>> {
+    override fun read(buf: ByteBuffer): List<BalanceInput> {
+        val len = buf.getInt()
+        return List<BalanceInput>(len) {
+            FfiConverterTypeBalanceInput.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<BalanceInput>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeBalanceInput.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<BalanceInput>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeBalanceInput.write(it, buf)
         }
     }
 }
@@ -1925,6 +2569,34 @@ public object FfiConverterSequenceTypeCaptureInput: FfiConverterRustBuffer<List<
 /**
  * @suppress
  */
+public object FfiConverterSequenceTypeDebtSettlement: FfiConverterRustBuffer<List<DebtSettlement>> {
+    override fun read(buf: ByteBuffer): List<DebtSettlement> {
+        val len = buf.getInt()
+        return List<DebtSettlement>(len) {
+            FfiConverterTypeDebtSettlement.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<DebtSettlement>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeDebtSettlement.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<DebtSettlement>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeDebtSettlement.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
 public object FfiConverterSequenceTypeExistingRow: FfiConverterRustBuffer<List<ExistingRow>> {
     override fun read(buf: ByteBuffer): List<ExistingRow> {
         val len = buf.getInt()
@@ -1953,6 +2625,62 @@ public object FfiConverterSequenceTypeExistingRow: FfiConverterRustBuffer<List<E
 /**
  * @suppress
  */
+public object FfiConverterSequenceTypeRecurringInput: FfiConverterRustBuffer<List<RecurringInput>> {
+    override fun read(buf: ByteBuffer): List<RecurringInput> {
+        val len = buf.getInt()
+        return List<RecurringInput>(len) {
+            FfiConverterTypeRecurringInput.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<RecurringInput>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeRecurringInput.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<RecurringInput>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeRecurringInput.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceTypeRecurringSubscription: FfiConverterRustBuffer<List<RecurringSubscription>> {
+    override fun read(buf: ByteBuffer): List<RecurringSubscription> {
+        val len = buf.getInt()
+        return List<RecurringSubscription>(len) {
+            FfiConverterTypeRecurringSubscription.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<RecurringSubscription>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeRecurringSubscription.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<RecurringSubscription>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeRecurringSubscription.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
 public object FfiConverterSequenceTypeRule: FfiConverterRustBuffer<List<Rule>> {
     override fun read(buf: ByteBuffer): List<Rule> {
         val len = buf.getInt()
@@ -1971,6 +2699,34 @@ public object FfiConverterSequenceTypeRule: FfiConverterRustBuffer<List<Rule>> {
         buf.putInt(value.size)
         value.iterator().forEach {
             FfiConverterTypeRule.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceTypeSmartRule: FfiConverterRustBuffer<List<SmartRule>> {
+    override fun read(buf: ByteBuffer): List<SmartRule> {
+        val len = buf.getInt()
+        return List<SmartRule>(len) {
+            FfiConverterTypeSmartRule.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<SmartRule>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeSmartRule.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<SmartRule>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeSmartRule.write(it, buf)
         }
     }
 }
@@ -2041,6 +2797,18 @@ public object FfiConverterSequenceOptionalTypeParsedTransaction: FfiConverterRus
     )
     }
     
+ fun `applySmartRules`(`merchant`: kotlin.String, `rules`: List<SmartRule>): RuleMatch? {
+            return FfiConverterOptionalTypeRuleMatch.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_kharcha_core_fn_func_apply_smart_rules(
+    
+        
+        FfiConverterString.lower(`merchant`),
+        FfiConverterSequenceTypeSmartRule.lower(`rules`),_status)
+}
+    )
+    }
+    
  fun `categorizeMerchant`(`merchant`: kotlin.String, `rules`: List<Rule>): Rule? {
             return FfiConverterOptionalTypeRule.lift(
     uniffiRustCall() { _status ->
@@ -2069,6 +2837,17 @@ public object FfiConverterSequenceOptionalTypeParsedTransaction: FfiConverterRus
     )
     }
     
+ fun `detectRecurringSubscriptions`(`txns`: List<RecurringInput>): List<RecurringSubscription> {
+            return FfiConverterSequenceTypeRecurringSubscription.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_kharcha_core_fn_func_detect_recurring_subscriptions(
+    
+        
+        FfiConverterSequenceTypeRecurringInput.lower(`txns`),_status)
+}
+    )
+    }
+    
  fun `encodeInboxLine`(`package`: kotlin.String, `text`: kotlin.String, `seenAt`: kotlin.String): kotlin.String {
             return FfiConverterString.lift(
     uniffiRustCall() { _status ->
@@ -2078,6 +2857,17 @@ public object FfiConverterSequenceOptionalTypeParsedTransaction: FfiConverterRus
         FfiConverterString.lower(`package`),
         FfiConverterString.lower(`text`),
         FfiConverterString.lower(`seenAt`),_status)
+}
+    )
+    }
+    
+ fun `isPromotionalDltSender`(`sender`: kotlin.String): kotlin.Boolean {
+            return FfiConverterBoolean.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_kharcha_core_fn_func_is_promotional_dlt_sender(
+    
+        
+        FfiConverterString.lower(`sender`),_status)
 }
     )
     }
@@ -2107,16 +2897,6 @@ public object FfiConverterSequenceOptionalTypeParsedTransaction: FfiConverterRus
             return FfiConverterULong.lift(
     uniffiRustCall() { _status ->
     UniffiLib.uniffi_kharcha_core_fn_func_max_body_bytes(
-    
-        _status)
-}
-    )
-    }
-    
- fun `maxSenderBytes`(): kotlin.ULong {
-            return FfiConverterULong.lift(
-    uniffiRustCall() { _status ->
-    UniffiLib.uniffi_kharcha_core_fn_func_max_sender_bytes(
     
         _status)
 }
@@ -2165,6 +2945,17 @@ public object FfiConverterSequenceOptionalTypeParsedTransaction: FfiConverterRus
     
         
         FfiConverterSequenceTypeCaptureInput.lower(`items`),_status)
+}
+    )
+    }
+    
+ fun `simplifyDebts`(`balances`: List<BalanceInput>): List<DebtSettlement> {
+            return FfiConverterSequenceTypeDebtSettlement.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_kharcha_core_fn_func_simplify_debts(
+    
+        
+        FfiConverterSequenceTypeBalanceInput.lower(`balances`),_status)
 }
     )
     }

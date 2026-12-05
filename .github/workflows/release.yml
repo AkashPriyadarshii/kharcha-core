@@ -70,7 +70,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
-      - run: cargo install uniffi --version 0.32.1 --features cli
+      - run: cargo install uniffi --version 0.33.0 --features cli
       - name: Generate bindings from this commit
         run: |
           cargo build

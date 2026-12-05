@@ -96,7 +96,7 @@ After any `ffi.rs` / record change:
 
 ```bash
 cargo build
-uniffi-bindgen generate --library target/debug/kharcha_core.dll --language kotlin --out-dir bindings/kotlin/uniffi/kharcha_core  # .so on Linux, .dylib on macOS; pin bindgen to uniffi version in Cargo.toml (0.32.1)
+uniffi-bindgen generate --library target/debug/kharcha_core.dll --language kotlin --out-dir ./bindings/kotlin  # .so on Linux, .dylib on macOS; pin bindgen to uniffi version in Cargo.toml (0.33.0)
 ```
 
 Commit the regenerated `.kt` in the same change. Never hand-edit `bindings/`.
