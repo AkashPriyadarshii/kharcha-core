@@ -93,6 +93,7 @@ All functions below are exported via `uniffi` in [`src/ffi.rs`](src/ffi.rs). Mon
 | `parse_captures(items)` | Batch drain clamped at `max_batch_items()` |
 | `check_capture(candidate_ref, amount_paise, is_income, txn_ms, candidate_hash, existing)` | Triple-signal dedupe decision (`CaptureDecision`) |
 | `is_promotional_dlt_sender(sender)` | Layer 0 TRAI DLT `-P` header check |
+| `is_known_bank_sender(sender)` | Bank & UPI DLT sender-ID recognition |
 | `is_spam(text)` | Non-transaction / PDN / promo filter |
 | `parse_amount(text)` | Extract `Option<i64>` paise amount |
 | `categorize_merchant(merchant, rules)` | Learned-beats-builtin category lookup |

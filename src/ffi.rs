@@ -113,6 +113,11 @@ pub fn is_promotional_dlt_sender(sender: String) -> bool {
 }
 
 #[uniffi::export]
+pub fn is_known_bank_sender(sender: String) -> bool {
+    crate::dlt::is_known_bank_sender(&sender)
+}
+
+#[uniffi::export]
 pub fn apply_smart_rules(merchant: String, rules: Vec<SmartRule>) -> Option<RuleMatch> {
     crate::rules::apply_smart_rules(&merchant, &rules)
 }
@@ -206,6 +211,9 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(apply_filter(f, rows).len(), 1);
+        assert!(is_promotional_dlt_sender("VM-PROMO-P".into()));
+        assert!(is_known_bank_sender("VM-HDFCBK-T".into()));
+        assert!(!is_known_bank_sender("RANDOM".into()));
         assert_eq!(
             check_capture(Some("ABC12345".into()), 45000, false, 2000, Some(7), vec![]),
             CaptureDecision::Insert

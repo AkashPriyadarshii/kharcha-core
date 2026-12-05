@@ -744,6 +744,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_kharcha_core_checksum_func_encode_inbox_line(
     ): Int
+    external fun uniffi_kharcha_core_checksum_func_is_known_bank_sender(
+    ): Int
     external fun uniffi_kharcha_core_checksum_func_is_promotional_dlt_sender(
     ): Int
     external fun uniffi_kharcha_core_checksum_func_is_spam(
@@ -792,6 +794,8 @@ internal object UniffiLib {
     ): RustBuffer.ByValue
     external fun uniffi_kharcha_core_fn_func_encode_inbox_line(`package`: RustBuffer.ByValue,`text`: RustBuffer.ByValue,`seenAt`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
+    external fun uniffi_kharcha_core_fn_func_is_known_bank_sender(`sender`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): Byte
     external fun uniffi_kharcha_core_fn_func_is_promotional_dlt_sender(`sender`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): Byte
     external fun uniffi_kharcha_core_fn_func_is_spam(`text`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
@@ -947,6 +951,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_kharcha_core_checksum_func_encode_inbox_line() and 0xFFFF) != 41904) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_kharcha_core_checksum_func_is_known_bank_sender() and 0xFFFF) != 5773) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_kharcha_core_checksum_func_is_promotional_dlt_sender() and 0xFFFF) != 19326) {
@@ -2857,6 +2864,17 @@ public object FfiConverterSequenceOptionalTypeParsedTransaction: FfiConverterRus
         FfiConverterString.lower(`package`),
         FfiConverterString.lower(`text`),
         FfiConverterString.lower(`seenAt`),_status)
+}
+    )
+    }
+    
+ fun `isKnownBankSender`(`sender`: kotlin.String): kotlin.Boolean {
+            return FfiConverterBoolean.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_kharcha_core_fn_func_is_known_bank_sender(
+    
+        
+        FfiConverterString.lower(`sender`),_status)
 }
     )
     }
