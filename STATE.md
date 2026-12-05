@@ -6,14 +6,13 @@
 
 ## Current status
 
-**v0.1.2 pending (2026-09-20).** Builds `kharcha_core-arm64-v8a.so`
-**v0.1.1 published (2026-09-20).** Release carries `kharcha_core-arm64-v8a.so`
-+ `kharcha_core-x86_64.so` + `kharcha_core.kt`. Also on
-crates.io as `kharcha-core` 0.1.1. 76 tests green (24 unit + 39 parity + 13 notifications),
-clippy zero warnings, two deps (`fancy-regex` — Dart lookahead ports verbatim;
-0.14 rejects `(?-u)` so `\d`→`[0-9]` / `\s`→`[ \t\n\x0B\f\r]` is mechanical,
-`\b` stays Unicode — documented in non_transaction.rs; `uniffi` for the
-Kotlin bridge).
+**v0.2.0 (2026-12-05).** `edition = "2024"`, `[profile.release]` tuned for mobile UniFFI (`opt-level = "z"`, `lto = true`, `codegen-units = 1`, `strip = true`). 94 tests green (34 unit + 44 parity + 16 notifications), clippy zero warnings, three deps (`fancy-regex` 0.21.0 — Dart lookahead ports verbatim; `uniffi` 0.33.0 for the Kotlin/Swift bridge; `aho-corasick` 1.1 for bank DLT code lookup).
+
+New in v0.2.0:
+- `src/dlt.rs`: Layer 0 TRAI DLT gate (`-P` promotional dropped; `-T`, `-S`, `-G` allowed) + `is_known_bank_sender`
+- `src/rules.rs`: priority-ordered smart rules engine (`Contains`, `StartsWith`, `Exact`)
+- `src/recurring.rs`: Weekly/Monthly/Yearly subscription cadence detector
+- `src/non_transaction.rs`: NPCI 24h-prior UPI AutoPay Pre-Debit Notification (PDN) & mandate lifecycle guard
 
 Better-than-parents bets shipped:
 - `engine::parse(sms, sender, ts)` — single entry, sender-aware dispatch shape

@@ -12,7 +12,7 @@ use std::sync::LazyLock;
 use fancy_regex::{Captures, Regex};
 
 use crate::money::parse_amount_paise;
-use crate::non_transaction::{is_non_transaction, ASCII_CI};
+use crate::non_transaction::{ASCII_CI, is_non_transaction};
 
 /// Hard input cap — the parser's own guard, so DIRECT callers (not just
 /// `engine::parse`) can't regex-paste megabytes. Real SMS/notifications are
@@ -48,7 +48,10 @@ macro_rules! static_re {
 
 // ponytail: one static per pattern (compiled once, shared). A single combined
 // pass if profiling ever says parse is hot — it is per-message, it won't be.
-static_re!(AMOUNT_RE, r"(?:₹|Rs\.?|INR)[ \t\n\x0B\f\r]*([0-9,]+(?:\.[0-9]{1,2})?)");
+static_re!(
+    AMOUNT_RE,
+    r"(?:₹|Rs\.?|INR)[ \t\n\x0B\f\r]*([0-9,]+(?:\.[0-9]{1,2})?)"
+);
 static_re!(
     AMOUNT_TRAILING_RE,
     r"([0-9,]+(?:\.[0-9]{1,2})?)[ \t\n\x0B\f\r]*(?:₹|Rs\.?|INR)"
@@ -174,7 +177,10 @@ static_re!(
     FOREIGN_CURRENCY_RE,
     r"\(([A-Z]{3}[ \t\n\x0B\f\r]*[0-9,]+(?:\.[0-9]{1,2})?)\)|\b(SGD|USD|EUR|GBP|AED|NPR|THB|AUD|CAD|JPY)[ \t\n\x0B\f\r]*([0-9,]+(?:\.[0-9]{1,2})?)\b"
 );
-static_re!(TRAILING_KEYWORD_RE, r"[ \t\n\x0B\f\r]+(?:subscription|via|using|on|through|in|UPI|Ref|UTR|Bank|A/c|Account|Pv|Pvt|Ltd|Limited|is|was|successful|successfully)$");
+static_re!(
+    TRAILING_KEYWORD_RE,
+    r"[ \t\n\x0B\f\r]+(?:subscription|via|using|on|through|in|UPI|Ref|UTR|Bank|A/c|Account|Pv|Pvt|Ltd|Limited|is|was|successful|successfully)$"
+);
 static_re!(TRAILING_PUNCT_RE, r"[ \t\n\x0B\f\r.,:;/\-]+$");
 static_re!(
     GENERIC_NAME_RE,
@@ -195,7 +201,10 @@ static_re!(
     PAYMENT_RECEIVED_FROM_RE,
     r"(?:payment|amount|money|\b)[ \t\n\x0B\f\r]*received[ \t\n\x0B\f\r]+(?:(?:(?:rs\.?|inr|₹)[ \t\n\x0B\f\r]*[0-9,.]+|[0-9,.]+)[ \t\n\x0B\f\r]+)?from\b"
 );
-static_re!(RECEIVED_BY_RE, r"received[ \t\n\x0B\f\r]+(?:by|for|towards|at)\b");
+static_re!(
+    RECEIVED_BY_RE,
+    r"received[ \t\n\x0B\f\r]+(?:by|for|towards|at)\b"
+);
 static_re!(
     REFUND_MERCHANT_RE,
     r"refund[ \t\n\x0B\f\r]+(?:of[ \t\n\x0B\f\r]+(?:(?:₹|rs\.?|inr)[ \t\n\x0B\f\r]*[0-9,.]+[ \t\n\x0B\f\r]+)?)?from[ \t\n\x0B\f\r]+([A-Za-z0-9_][A-Za-z0-9 &.\-_@]{1,60}?)(?=,|\.|$|:|[ \t\n\x0B\f\r]+(?:upi|ref|utr|trans|txn|bal|avail|avl|processed|completed|successful|credited|paid|is|was))"
@@ -205,7 +214,7 @@ static_re!(
     r"^([A-Za-z0-9][A-Za-z0-9 &.\-@]{1,60}?)[ \t\n\x0B\f\r]+(?:sent|paid|transferred|given|credited)"
 );
 
-fn group(caps: &Captures<'_>, i: usize) -> Option<String> {
+fn group(caps: &Captures<'_, str>, i: usize) -> Option<String> {
     caps.get(i).map(|m| m.as_str().to_string())
 }
 
@@ -214,7 +223,7 @@ fn group(caps: &Captures<'_>, i: usize) -> Option<String> {
 fn is_match(re: &Regex, text: &str) -> bool {
     re.is_match(text).unwrap_or(false)
 }
-fn captures<'a>(re: &Regex, text: &'a str) -> Option<Captures<'a>> {
+fn captures<'a>(re: &Regex, text: &'a str) -> Option<Captures<'a, str>> {
     re.captures(text).unwrap_or(None)
 }
 fn find_all<'a>(re: &Regex, text: &'a str) -> Vec<fancy_regex::Match<'a>> {
@@ -301,7 +310,9 @@ fn clean_merchant(raw: &str) -> String {
         name = replace_all(&TRAILING_KEYWORD_RE, &name, "");
     }
     if is_match(&TRAILING_PUNCT_RE, &name) {
-        name = replace_all(&TRAILING_PUNCT_RE, &name, "").trim().to_string();
+        name = replace_all(&TRAILING_PUNCT_RE, &name, "")
+            .trim()
+            .to_string();
     } else {
         name = name.trim().to_string();
     }
@@ -334,7 +345,6 @@ pub fn parse_upi_notification(text: &str) -> Option<ParsedPayment> {
     if is_non_transaction(clean) {
         return None;
     }
-
 
     // 1. Amount extraction.
     // First non-balance-prefixed amount wins; if every amount looks like a
@@ -415,16 +425,16 @@ pub fn parse_upi_notification(text: &str) -> Option<ParsedPayment> {
 
     // UPI Circle spender attribution + merchant
     let mut spender_note: Option<String> = None;
-    if clean.to_lowercase().contains("upi circle") {
-        if let Some(caps) = captures(&UPI_CIRCLE_RE, clean) {
-            if let Some(spender) = group(&caps, 1) {
-                spender_note = Some(format!("UPI Circle: {}", spender.trim()));
-            }
-            if let Some(m) = group(&caps, 2) {
-                let cand = clean_merchant(&m);
-                if cand != "Unknown" {
-                    merchant = Some(cand);
-                }
+    if clean.to_lowercase().contains("upi circle")
+        && let Some(caps) = captures(&UPI_CIRCLE_RE, clean)
+    {
+        if let Some(spender) = group(&caps, 1) {
+            spender_note = Some(format!("UPI Circle: {}", spender.trim()));
+        }
+        if let Some(m) = group(&caps, 2) {
+            let cand = clean_merchant(&m);
+            if cand != "Unknown" {
+                merchant = Some(cand);
             }
         }
     }
@@ -432,150 +442,141 @@ pub fn parse_upi_notification(text: &str) -> Option<ParsedPayment> {
     // Bank narration first: "UPI/DR/123456789012/SWIGGY".
     if let Some(caps) = captures(&BANK_NARRATION_RE, clean) {
         upi_ref = group(&caps, 1);
-        if let Some(bm) = group(&caps, 2) {
-            if !bm.is_empty() {
-                merchant = Some(clean_merchant(&bm));
-            }
+        if let Some(bm) = group(&caps, 2)
+            && !bm.is_empty()
+        {
+            merchant = Some(clean_merchant(&bm));
         }
     }
 
-    if merchant.as_deref().is_none_or(|m: &str| m == "Unknown") {
-        if let Some(cand) = group1(&GPAY_MERCHANT_RE, clean).map(|g| clean_merchant(&g)) {
-            if cand != "Unknown" {
-                merchant = Some(cand);
-            }
-        }
+    if merchant.as_deref().is_none_or(|m: &str| m == "Unknown")
+        && let Some(cand) = group1(&GPAY_MERCHANT_RE, clean).map(|g| clean_merchant(&g))
+        && cand != "Unknown"
+    {
+        merchant = Some(cand);
     }
 
     // Modern card/bank Info narration: "Info: Swiggy", "Info: UPI/123456/Zomato"
-    if merchant.as_deref().is_none_or(|m: &str| m == "Unknown") {
-        if let Some(cand) = group1(&INFO_MERCHANT_RE, clean).map(|g| clean_merchant(&g)) {
-            if cand != "Unknown" {
-                merchant = Some(cand);
-            }
-        }
+    if merchant.as_deref().is_none_or(|m: &str| m == "Unknown")
+        && let Some(cand) = group1(&INFO_MERCHANT_RE, clean).map(|g| clean_merchant(&g))
+        && cand != "Unknown"
+    {
+        merchant = Some(cand);
     }
 
     // Mandate/Autopay merchant: "mandate for NETFLIX", "autopay towards SPOTIFY"
-    if merchant.as_deref().is_none_or(|m: &str| m == "Unknown") {
-        if let Some(cand) = group1(&MANDATE_MERCHANT_RE, clean).map(|g| clean_merchant(&g)) {
-            if cand != "Unknown" {
-                merchant = Some(cand);
-            }
-        }
+    if merchant.as_deref().is_none_or(|m: &str| m == "Unknown")
+        && let Some(cand) = group1(&MANDATE_MERCHANT_RE, clean).map(|g| clean_merchant(&g))
+        && cand != "Unknown"
+    {
+        merchant = Some(cand);
     }
 
     // Refund merchant: "credited towards refund from SWIGGY", "refund from Amazon"
-    if merchant.as_deref().is_none_or(|m: &str| m == "Unknown") && is_income {
-        if let Some(cand) = group1(&REFUND_MERCHANT_RE, clean).map(|g| clean_merchant(&g)) {
-            if cand != "Unknown" {
-                merchant = Some(cand);
-            }
-        }
+    if merchant.as_deref().is_none_or(|m: &str| m == "Unknown")
+        && is_income
+        && let Some(cand) = group1(&REFUND_MERCHANT_RE, clean).map(|g| clean_merchant(&g))
+        && cand != "Unknown"
+    {
+        merchant = Some(cand);
     }
 
     if is_income {
-        if merchant.as_deref().is_none_or(|m: &str| m == "Unknown") {
-            if let Some(cand) = group1(&FALLBACK_MERCHANT_RE, clean).map(|g| clean_merchant(&g)) {
-                if cand != "Unknown" {
-                    merchant = Some(cand);
-                }
+        if merchant.as_deref().is_none_or(|m: &str| m == "Unknown")
+            && let Some(cand) = group1(&FALLBACK_MERCHANT_RE, clean).map(|g| clean_merchant(&g))
+            && cand != "Unknown"
+        {
+            merchant = Some(cand);
+        }
+        if merchant.as_deref().is_none_or(|m: &str| m == "Unknown")
+            && let Some(sender) = group1(&INCOME_SENDER_RE, clean)
+        {
+            let cand = clean_merchant(&sender);
+            if cand.to_lowercase() != "you" && cand.to_lowercase() != "i" {
+                merchant = Some(cand);
             }
         }
-        if merchant.as_deref().is_none_or(|m: &str| m == "Unknown") {
-            if let Some(sender) = group1(&INCOME_SENDER_RE, clean) {
-                let cand = clean_merchant(&sender);
-                if cand.to_lowercase() != "you" && cand.to_lowercase() != "i" {
-                    merchant = Some(cand);
-                }
+        if merchant.as_deref().is_none_or(|m: &str| m == "Unknown")
+            && let Some(sender) = group1(&INCOME_CREDITED_BY_RE, clean)
+        {
+            let cand = clean_merchant(&sender);
+            if cand.to_lowercase() != "you" && cand.to_lowercase() != "i" {
+                merchant = Some(cand);
             }
         }
-        if merchant.as_deref().is_none_or(|m: &str| m == "Unknown") {
-            if let Some(sender) = group1(&INCOME_CREDITED_BY_RE, clean) {
-                let cand = clean_merchant(&sender);
-                if cand.to_lowercase() != "you" && cand.to_lowercase() != "i" {
-                    merchant = Some(cand);
-                }
-            }
-        }
-        if merchant.as_deref().is_none_or(|m: &str| m == "Unknown") {
-            if let Some(sender) = group1(&INCOME_MID_SENDER_RE, clean) {
-                let cand = clean_merchant(&sender);
-                if cand.to_lowercase() != "you" && cand.to_lowercase() != "i" {
-                    merchant = Some(cand);
-                }
-            }
-        }
-    }
-
-    if merchant.as_deref().is_none_or(|m: &str| m == "Unknown") {
-        if let Some(cand) = group1(&CARD_UPI_MERCHANT_RE, clean).map(|g| clean_merchant(&g)) {
-            if cand != "Unknown" {
+        if merchant.as_deref().is_none_or(|m: &str| m == "Unknown")
+            && let Some(sender) = group1(&INCOME_MID_SENDER_RE, clean)
+        {
+            let cand = clean_merchant(&sender);
+            if cand.to_lowercase() != "you" && cand.to_lowercase() != "i" {
                 merchant = Some(cand);
             }
         }
     }
 
-    if merchant.as_deref().is_none_or(|m: &str| m == "Unknown") {
-        if let Some(cand) = group1(&RECIPIENT_MERCHANT_RE, clean).map(|g| clean_merchant(&g)) {
-            if cand != "Unknown" {
-                merchant = Some(cand);
-            }
-        }
+    if merchant.as_deref().is_none_or(|m: &str| m == "Unknown")
+        && let Some(cand) = group1(&CARD_UPI_MERCHANT_RE, clean).map(|g| clean_merchant(&g))
+        && cand != "Unknown"
+    {
+        merchant = Some(cand);
+    }
+
+    if merchant.as_deref().is_none_or(|m: &str| m == "Unknown")
+        && let Some(cand) = group1(&RECIPIENT_MERCHANT_RE, clean).map(|g| clean_merchant(&g))
+        && cand != "Unknown"
+    {
+        merchant = Some(cand);
     }
 
     // Direct payee without prepositions: "Transferred INR 500.00 Ramesh Kumar Ref 1234"
-    if merchant.as_deref().is_none_or(|m: &str| m == "Unknown") {
-        if let Some(cand) = group1(&DIRECT_PAYEE_RE, clean).map(|g| clean_merchant(&g)) {
-            if cand != "Unknown" {
-                merchant = Some(cand);
-            }
-        }
+    if merchant.as_deref().is_none_or(|m: &str| m == "Unknown")
+        && let Some(cand) = group1(&DIRECT_PAYEE_RE, clean).map(|g| clean_merchant(&g))
+        && cand != "Unknown"
+    {
+        merchant = Some(cand);
     }
 
     // Wallet credit: "credited to your Paytm wallet" → the wallet brand, not
     // the possessive phrase. Only when no real payee resolved yet.
-    if merchant.as_deref().is_none_or(|m: &str| m == "Unknown") {
-        if let Some(cand) = group1(&WALLET_MERCHANT_RE, clean).map(|g| clean_merchant(&g)) {
-            if cand != "Unknown" {
-                merchant = Some(cand);
-            }
-        }
+    if merchant.as_deref().is_none_or(|m: &str| m == "Unknown")
+        && let Some(cand) = group1(&WALLET_MERCHANT_RE, clean).map(|g| clean_merchant(&g))
+        && cand != "Unknown"
+    {
+        merchant = Some(cand);
     }
 
     let mut used_fallback_merchant = false;
-    if merchant.as_deref().is_none_or(|m: &str| m == "Unknown") {
-        if let Some(cand) = group1(&FALLBACK_MERCHANT_RE, clean).map(|g| clean_merchant(&g)) {
-            if cand != "Unknown" {
-                merchant = Some(cand);
-                used_fallback_merchant = true;
-            }
-        }
+    if merchant.as_deref().is_none_or(|m: &str| m == "Unknown")
+        && let Some(cand) = group1(&FALLBACK_MERCHANT_RE, clean).map(|g| clean_merchant(&g))
+        && cand != "Unknown"
+    {
+        merchant = Some(cand);
+        used_fallback_merchant = true;
     }
 
     if merchant.as_deref().is_none_or(|m: &str| m == "Unknown") && is_income {
-        if merchant.as_deref().is_none_or(|m: &str| m == "Unknown") {
-            if let Some(sender) = group1(&INCOME_SENDER_RE, clean) {
-                let cand = clean_merchant(&sender);
-                if cand.to_lowercase() != "you" && cand.to_lowercase() != "i" {
-                    merchant = Some(cand);
-                }
+        if merchant.as_deref().is_none_or(|m: &str| m == "Unknown")
+            && let Some(sender) = group1(&INCOME_SENDER_RE, clean)
+        {
+            let cand = clean_merchant(&sender);
+            if cand.to_lowercase() != "you" && cand.to_lowercase() != "i" {
+                merchant = Some(cand);
             }
         }
-        if merchant.as_deref().is_none_or(|m: &str| m == "Unknown") {
-            if let Some(sender) = group1(&INCOME_CREDITED_BY_RE, clean) {
-                let cand = clean_merchant(&sender);
-                if cand.to_lowercase() != "you" && cand.to_lowercase() != "i" {
-                    merchant = Some(cand);
-                }
+        if merchant.as_deref().is_none_or(|m: &str| m == "Unknown")
+            && let Some(sender) = group1(&INCOME_CREDITED_BY_RE, clean)
+        {
+            let cand = clean_merchant(&sender);
+            if cand.to_lowercase() != "you" && cand.to_lowercase() != "i" {
+                merchant = Some(cand);
             }
         }
-        if merchant.as_deref().is_none_or(|m: &str| m == "Unknown") {
-            if let Some(sender) = group1(&INCOME_MID_SENDER_RE, clean) {
-                let cand = clean_merchant(&sender);
-                if cand.to_lowercase() != "you" && cand.to_lowercase() != "i" {
-                    merchant = Some(cand);
-                }
+        if merchant.as_deref().is_none_or(|m: &str| m == "Unknown")
+            && let Some(sender) = group1(&INCOME_MID_SENDER_RE, clean)
+        {
+            let cand = clean_merchant(&sender);
+            if cand.to_lowercase() != "you" && cand.to_lowercase() != "i" {
+                merchant = Some(cand);
             }
         }
     }
@@ -600,7 +601,11 @@ pub fn parse_upi_notification(text: &str) -> Option<ParsedPayment> {
             let window_start = clean.floor_char_boundary(m.start().saturating_sub(30));
             let window_end = clean.ceil_char_boundary((m.end() + 30).min(clean.len()));
             let window = span_of(clean, window_start, window_end).to_lowercase();
-            if !window.contains("ref") && !window.contains("utr") && !window.contains("upi") && !window.contains("txn") {
+            if !window.contains("ref")
+                && !window.contains("utr")
+                && !window.contains("upi")
+                && !window.contains("txn")
+            {
                 continue;
             }
             upi_ref = Some(m.as_str().to_string());
@@ -645,9 +650,18 @@ pub fn parse_upi_notification(text: &str) -> Option<ParsedPayment> {
         payment_method = Some("UPI_CIRCLE".to_string());
     } else if lower.contains("upi lite") || lower.contains("upi lite x") {
         payment_method = Some("UPI_LITE".to_string());
-    } else if (lower.contains("rupay") || lower.contains("credit card") || lower.contains(" cc ") || lower.contains(" cc.") || lower.ends_with(" cc")) && lower.contains("upi") {
+    } else if (lower.contains("rupay")
+        || lower.contains("credit card")
+        || lower.contains(" cc ")
+        || lower.contains(" cc.")
+        || lower.ends_with(" cc"))
+        && lower.contains("upi")
+    {
         payment_method = Some("RUPAY_CC".to_string());
-    } else if lower.contains("credit card") || lower.contains("debit card") || lower.contains("rupay") {
+    } else if lower.contains("credit card")
+        || lower.contains("debit card")
+        || lower.contains("rupay")
+    {
         payment_method = Some("CARD".to_string());
     } else if lower.contains("upi") {
         payment_method = Some("UPI".to_string());
@@ -694,7 +708,3 @@ fn esc(s: &str) -> String {
     }
     o
 }
-
-
-
-

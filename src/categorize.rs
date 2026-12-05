@@ -15,7 +15,11 @@ pub struct Rule {
 
 impl Rule {
     pub fn new(pattern: &str, rule_type: &str, category_id: i64) -> Self {
-        Self { pattern: pattern.to_string(), rule_type: rule_type.to_string(), category_id: Some(category_id) }
+        Self {
+            pattern: pattern.to_string(),
+            rule_type: rule_type.to_string(),
+            category_id: Some(category_id),
+        }
     }
 }
 
@@ -81,7 +85,10 @@ mod tests {
     #[test]
     fn normalizes() {
         assert_eq!(normalize_merchant("ZOMATO-UB"), "zomato ub");
-        assert_eq!(normalize_merchant("  Swiggy   Instamart!! "), "swiggy instamart");
+        assert_eq!(
+            normalize_merchant("  Swiggy   Instamart!! "),
+            "swiggy instamart"
+        );
         assert_eq!(normalize_merchant("₹UPI-Pay"), "upi pay");
     }
 
@@ -115,6 +122,9 @@ mod tests {
         assert_eq!(categorize("zomato", &learned).unwrap().category_id, Some(9));
         let mut with_long = vec![Rule::new("zomato ub", "builtin", 7)];
         with_long.extend(r);
-        assert_eq!(categorize("zomato ub", &with_long).unwrap().category_id, Some(7));
+        assert_eq!(
+            categorize("zomato ub", &with_long).unwrap().category_id,
+            Some(7)
+        );
     }
 }

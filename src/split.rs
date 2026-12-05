@@ -60,8 +60,8 @@ pub fn simplify_debts(balances: &[(String, i64)]) -> Vec<DebtSettlement> {
 
     while !debtors.is_empty() && !creditors.is_empty() {
         // Sort descending by amount to minimize total transactions greedily
-        debtors.sort_by(|a, b| b.1.cmp(&a.1));
-        creditors.sort_by(|a, b| b.1.cmp(&a.1));
+        debtors.sort_by_key(|a| std::cmp::Reverse(a.1));
+        creditors.sort_by_key(|a| std::cmp::Reverse(a.1));
 
         let (debtor_name, debt) = debtors.remove(0);
         let (creditor_name, credit) = creditors.remove(0);
@@ -117,11 +117,14 @@ mod tests {
         ];
         let settlements = simplify_debts(&balances);
         assert_eq!(settlements.len(), 1);
-        assert_eq!(settlements[0], DebtSettlement {
-            debtor: "Alice".to_string(),
-            creditor: "Charlie".to_string(),
-            amount_paise: 1000,
-        });
+        assert_eq!(
+            settlements[0],
+            DebtSettlement {
+                debtor: "Alice".to_string(),
+                creditor: "Charlie".to_string(),
+                amount_paise: 1000,
+            }
+        );
     }
 
     #[test]
@@ -141,7 +144,8 @@ mod tests {
         assert!(settlements.len() <= 3);
 
         // Verify net reconciliation
-        let mut net_reconciled: std::collections::HashMap<String, i64> = std::collections::HashMap::new();
+        let mut net_reconciled: std::collections::HashMap<String, i64> =
+            std::collections::HashMap::new();
         for s in &settlements {
             *net_reconciled.entry(s.debtor.clone()).or_insert(0) -= s.amount_paise;
             *net_reconciled.entry(s.creditor.clone()).or_insert(0) += s.amount_paise;
@@ -155,10 +159,7 @@ mod tests {
 
     #[test]
     fn simplify_debts_invalid_non_zero_sum() {
-        let balances = vec![
-            ("Alice".to_string(), -1000),
-            ("Bob".to_string(), 500),
-        ];
+        let balances = vec![("Alice".to_string(), -1000), ("Bob".to_string(), 500)];
         assert!(simplify_debts(&balances).is_empty());
     }
 }

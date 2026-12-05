@@ -4,7 +4,7 @@
 //! live formats; notification text differs from bank SMS (no sender
 //! shortcode, no account mask, wallet balance lines instead of avail-bal).
 
-use kharcha_core::{parse_upi_notification, ParsedPayment};
+use kharcha_core::{ParsedPayment, parse_upi_notification};
 
 fn parsed(text: &str) -> ParsedPayment {
     parse_upi_notification(text).unwrap_or_else(|| panic!("expected payment: {text}"))
@@ -18,7 +18,11 @@ fn parsed(text: &str) -> ParsedPayment {
 fn gpay_sent_notification() {
     for (text, amount, merchant) in [
         ("Sent! ₹200.00 to Swiggy", 20000, "Swiggy"),
-        ("Money sent · ₹150 · Zomato · UPI Ref 123456789012", 15000, "Zomato"),
+        (
+            "Money sent · ₹150 · Zomato · UPI Ref 123456789012",
+            15000,
+            "Zomato",
+        ),
         ("You sent ₹350 to Uber via UPI", 35000, "Uber"),
         ("₹200.00 sent to Aakash Gupta", 20000, "Aakash Gupta"),
         ("Sent! ₹84 to BigBasket", 8400, "BigBasket"),
@@ -34,7 +38,11 @@ fn gpay_sent_notification() {
 fn gpay_received_notification() {
     for (text, amount, merchant) in [
         ("Received! ₹500.00 from Akash", 50000, "Akash"),
-        ("Money received · ₹250 · Priya · UPI Ref 987654321012", 25000, "Priya"),
+        (
+            "Money received · ₹250 · Priya · UPI Ref 987654321012",
+            25000,
+            "Priya",
+        ),
         ("You received ₹400 from Ramesh Kumar", 40000, "Ramesh Kumar"),
         ("Received! ₹35 from Pooja", 3500, "Pooja"),
     ] {
@@ -57,8 +65,16 @@ fn phonepe_debit_notification() {
             125000,
             "Swiggy",
         ),
-        ("Payment of ₹450 to BigBazaar Successful", 45000, "BigBazaar"),
-        ("₹200 sent to Swiggy. Your PhonePe balance is now ₹800.00", 20000, "Swiggy"),
+        (
+            "Payment of ₹450 to BigBazaar Successful",
+            45000,
+            "BigBazaar",
+        ),
+        (
+            "₹200 sent to Swiggy. Your PhonePe balance is now ₹800.00",
+            20000,
+            "Swiggy",
+        ),
         ("Money debited: ₹320 to Zomato", 32000, "Zomato"),
         ("Paid ₹150 to jio_recharge@ybl using PhonePe", 15000, "Jio"),
     ] {
@@ -108,8 +124,16 @@ fn paytm_debit_notification() {
             25000,
             "Uber",
         ),
-        ("₹1,200 paid to Starbucks. Ref No. 111122223333", 120000, "Starbucks"),
-        ("Payment of ₹89 to Indian Oil successful. UTR 987654321012", 8900, "Indian Oil"),
+        (
+            "₹1,200 paid to Starbucks. Ref No. 111122223333",
+            120000,
+            "Starbucks",
+        ),
+        (
+            "Payment of ₹89 to Indian Oil successful. UTR 987654321012",
+            8900,
+            "Indian Oil",
+        ),
     ] {
         let p = parsed(text);
         assert_eq!(p.amount_paise, amount, "amount: {text}");
@@ -121,9 +145,21 @@ fn paytm_debit_notification() {
 #[test]
 fn paytm_credit_notification() {
     for (text, amount, merchant) in [
-        ("₹500 received from Akash. Ref No. 987654321012", 50000, "Akash"),
-        ("Cashback of ₹50 credited to your Paytm wallet", 5000, "Paytm"),
-        ("Refund of ₹1,450 from Amazon processed to your bank", 145000, "Amazon"),
+        (
+            "₹500 received from Akash. Ref No. 987654321012",
+            50000,
+            "Akash",
+        ),
+        (
+            "Cashback of ₹50 credited to your Paytm wallet",
+            5000,
+            "Paytm",
+        ),
+        (
+            "Refund of ₹1,450 from Amazon processed to your bank",
+            145000,
+            "Amazon",
+        ),
     ] {
         let p = parsed(text);
         assert_eq!(p.amount_paise, amount, "amount: {text}");
@@ -160,7 +196,11 @@ fn amazon_pay_notifications() {
             49900,
             "Amazon",
         ),
-        ("₹75 sent to Metro Bazaar via Amazon Pay UPI", 7500, "Metro Bazaar"),
+        (
+            "₹75 sent to Metro Bazaar via Amazon Pay UPI",
+            7500,
+            "Metro Bazaar",
+        ),
     ] {
         let p = parsed(text);
         assert_eq!(p.amount_paise, amount, "amount: {text}");
@@ -185,8 +225,16 @@ fn bhim_notifications() {
             30000,
             "Swiggy",
         ),
-        ("You have paid ₹600 to Kiran. UPI Ref 456789012345", 60000, "Kiran"),
-        ("₹150 sent to Rajesh Yadav via BHIM UPI", 15000, "Rajesh Yadav"),
+        (
+            "You have paid ₹600 to Kiran. UPI Ref 456789012345",
+            60000,
+            "Kiran",
+        ),
+        (
+            "₹150 sent to Rajesh Yadav via BHIM UPI",
+            15000,
+            "Rajesh Yadav",
+        ),
         (
             "Received ₹2,000 from Mohan. UPI Ref 654321098765",
             200000,
@@ -262,7 +310,9 @@ fn notification_with_bank_and_mask_details() {
     assert!(gpay_cr.is_income);
 
     // PhonePe with dash mask and UTR
-    let phonepe = parsed("Payment of ₹1,299 to Swiggy successful. Debited from HDFC Bank - 5678. UTR: 429182749102");
+    let phonepe = parsed(
+        "Payment of ₹1,299 to Swiggy successful. Debited from HDFC Bank - 5678. UTR: 429182749102",
+    );
     assert_eq!(phonepe.amount_paise, 129900);
     assert_eq!(phonepe.merchant, "Swiggy");
     assert_eq!(phonepe.bank_name.as_deref(), Some("HDFC"));
@@ -298,7 +348,9 @@ fn notification_with_bank_and_mask_details() {
     assert!(!navi.is_income);
 
     // Autopay mandate debit with dash mask
-    let autopay = parsed("AutoPay debit successful ₹199 debited for Netflix subscription from Kotak Bank - 1122");
+    let autopay = parsed(
+        "AutoPay debit successful ₹199 debited for Netflix subscription from Kotak Bank - 1122",
+    );
     assert_eq!(autopay.amount_paise, 19900);
     assert_eq!(autopay.merchant, "Netflix");
     assert_eq!(autopay.bank_name.as_deref(), Some("Kotak"));
@@ -306,7 +358,9 @@ fn notification_with_bank_and_mask_details() {
     assert!(!autopay.is_income);
 
     // Real cashback credited notification
-    let cb = parsed("₹12 Cashback Credited! Flat 5% cashback on your payment to Starbucks credited directly.");
+    let cb = parsed(
+        "₹12 Cashback Credited! Flat 5% cashback on your payment to Starbucks credited directly.",
+    );
     assert_eq!(cb.amount_paise, 1200);
     assert!(cb.is_income);
 }
@@ -341,7 +395,10 @@ fn promoting_and_unrelated_notifications_are_null() {
         "Pre-approved ₹2,00,000 Loan! Instant cash in your bank account in 2 mins.",
         "Zero paperwork loan of ₹3,00,000 waiting for you",
     ] {
-        assert!(parse_upi_notification(text).is_none(), "expected null for non-transaction: {text}");
+        assert!(
+            parse_upi_notification(text).is_none(),
+            "expected null for non-transaction: {text}"
+        );
     }
 }
 
@@ -356,13 +413,17 @@ fn upi_lite_notification() {
 
 #[test]
 fn credit_line_and_rupay_notifications() {
-    let cl = parsed("Debited ₹2,450.00 from your Credit Line on UPI ending XX8912 at Zomato. Avail Limit: ₹47,550.00. Ref: 428912345678");
+    let cl = parsed(
+        "Debited ₹2,450.00 from your Credit Line on UPI ending XX8912 at Zomato. Avail Limit: ₹47,550.00. Ref: 428912345678",
+    );
     assert_eq!(cl.amount_paise, 245000);
     assert_eq!(cl.merchant, "Zomato");
     assert_eq!(cl.account_mask.as_deref(), Some("8912"));
     assert_eq!(cl.payment_method.as_deref(), Some("CREDIT_LINE"));
 
-    let rp = parsed("Alert: You've spent Rs.1,200.00 on CREDIT CARD xx4589 at Swiggy on 12-Oct-26 via UPI. Avl Lmt: Rs.45,000.00. - HDFC Bank");
+    let rp = parsed(
+        "Alert: You've spent Rs.1,200.00 on CREDIT CARD xx4589 at Swiggy on 12-Oct-26 via UPI. Avl Lmt: Rs.45,000.00. - HDFC Bank",
+    );
     assert_eq!(rp.amount_paise, 120000);
     assert_eq!(rp.merchant, "Swiggy");
     assert_eq!(rp.account_mask.as_deref(), Some("4589"));

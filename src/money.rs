@@ -13,11 +13,6 @@ pub fn parse_amount_paise(text: Option<&str>) -> Option<i64> {
     if s.is_empty() || s.starts_with('-') {
         return None;
     }
-    // Reject NaN/Inf explicitly — no f64 parse.
-    let lower = s.to_ascii_lowercase();
-    if lower == "nan" || lower == "inf" || lower == "infinity" || lower == "+inf" || lower == "+infinity" {
-        return None;
-    }
     // Exact i64 paise parse: integer.fraction with rounding, no f64.
     // Keeps Dart parity: "2.345" -> 235 (round half away), "1.999" -> 200.
     let (int_part, frac_part) = match s.split_once('.') {
@@ -38,8 +33,16 @@ pub fn parse_amount_paise(text: Option<&str>) -> Option<i64> {
         Some("") => (0, false),
         Some(f) if !f.chars().all(|c| c.is_ascii_digit()) => return None,
         Some(f) => {
-            let p1 = f.chars().next().map(|c| (c as i64) - ('0' as i64)).unwrap_or(0);
-            let p2 = f.chars().nth(1).map(|c| (c as i64) - ('0' as i64)).unwrap_or(0);
+            let p1 = f
+                .chars()
+                .next()
+                .map(|c| (c as i64) - ('0' as i64))
+                .unwrap_or(0);
+            let p2 = f
+                .chars()
+                .nth(1)
+                .map(|c| (c as i64) - ('0' as i64))
+                .unwrap_or(0);
             let third = f.chars().nth(2).map(|c| (c as i64) - ('0' as i64));
             let r = third.is_some_and(|d| d >= 5);
             (p1 * 10 + p2, r)
@@ -61,7 +64,10 @@ mod tests {
         assert_eq!(parse_amount_paise(Some("0.2")), Some(20));
         assert_eq!(parse_amount_paise(Some("2.345")), Some(235));
         assert_eq!(parse_amount_paise(Some("1.999")), Some(200));
-        assert_eq!(parse_amount_paise(Some("0.1")).unwrap() + parse_amount_paise(Some("0.2")).unwrap(), 30);
+        assert_eq!(
+            parse_amount_paise(Some("0.1")).unwrap() + parse_amount_paise(Some("0.2")).unwrap(),
+            30
+        );
     }
 
     #[test]

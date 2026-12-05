@@ -72,8 +72,9 @@ fn compiled() -> &'static Regex {
             r#"pay now or decline|approve or decline|approve before|requested from you|requested approval|"#,
             r#"approval request|tap to approve|approve in app|"#,
             r#"upi lite top-up|lite top-up|towards upi lite|"#,
-            r#"requested\b|standing instruction|mandate created|autopay scheduled|autopay reminder|upcoming autopay|mandate reminder|"#,
-            r#"\bpending\b|\binitiated\b|in progress|processing payment|\bprocessing\b|scheduled for|scheduled on|"#,
+            r#"requested\b|standing instruction|mandate created|mandate paused|mandate revoked|autopay scheduled|auto-pay scheduled|autopay reminder|auto-pay reminder|upcoming autopay|upcoming auto-pay|upcoming debit|upcoming mandate|mandate reminder|"#,
+            r#"pre-debit|pre debit|predebit|pre-transaction notification|"#,
+            r#"\bpending\b|\binitiated\b|in progress|processing payment|\bprocessing\b|scheduled for|scheduled on|scheduled to be (?:debited|deducted|charged)|due to be (?:debited|deducted|charged)|"#,
             r#"will be debited|will be deducted|will be charged|will be credited|"#,
             // 6. Failed, Declined, Blocked & Attempted transactions
             r#"attempted (?:txn|transaction)|blocked by bank|was blocked|blocked due to|"#,
@@ -95,7 +96,10 @@ pub fn is_non_transaction(text: &str) -> bool {
     let t = text.trim();
     let lc = t.to_lowercase();
     if lc.contains("mandate created")
-        && (lc.contains("debited") || lc.contains("credited") || lc.contains("deducted") || lc.contains("charged"))
+        && (lc.contains("debited")
+            || lc.contains("credited")
+            || lc.contains("deducted")
+            || lc.contains("charged"))
     {
         return false;
     }
@@ -172,6 +176,29 @@ mod tests {
     }
 
     #[test]
+    fn rejects_upi_autopay_pre_debit_alerts() {
+        for s in [
+            // NPCI OC-151 Annexure A official issuer bank pre-debit SMS
+            "UPI AutoPay for Netflix India debit of Rs 499.00 is scheduled on 15/10/2026, 10:00. Please ensure sufficient balance in your account.",
+            // Pre-debit notification with "pre-debit" and "will be debited"
+            "Pre-debit notification: Rs 649.00 will be debited from your A/c XX1234 on 18-Oct-26 towards Spotify UPI AutoPay mandate UMN 9876543210.",
+            // Upcoming Auto-Pay (hyphenated) + "scheduled to be debited"
+            "Upcoming Auto-Pay alert: Rs 1,299.00 is scheduled to be debited from HDFC Bank A/c XX4321 on 20-Oct-26 for Amazon Prime.",
+            // Space-separated "pre debit" + "due to be debited"
+            "Alert: Pre debit notice for your UPI AutoPay mandate towards JioFiber. Rs 999.00 is due to be debited on 22-10-2026.",
+            // Pre-transaction notification (RBI E-mandate Framework 2026)
+            "Pre-transaction notification: Your A/c XX5501 will be charged INR 199.00 for Apple Services mandate on 25-Oct-26.",
+            // NPCI 24h-prior PDN with UMN: and "is scheduled on"
+            "UPI AutoPay for Spotify debit of Rs 119.00 is scheduled on 15/11/2026. UMN: 1234567890@okicici. Please ensure sufficient balance.",
+            // Mandate lifecycle alerts (paused / revoked)
+            "UPI AutoPay mandate set towards Netflix India with Rs 499.00 is mandate paused from 01/11/2026 to 30/11/2026.",
+            "Your UPI AutoPay mandate towards Hotstar for Rs 299.00 has been revoked. Mandate revoked successfully.",
+        ] {
+            assert!(is_non_transaction(s), "{s}");
+        }
+    }
+
+    #[test]
     fn keeps_real_payments() {
         for s in [
             "₹450 paid to Swiggy using UPI UPI Ref 123456789012",
@@ -190,9 +217,10 @@ mod tests {
             "Rs.500.00 spent on your SBI Credit Card ending 3341 on 12/10/26 at Zepto via UPI. Avl Lmt: Rs.25,000.00. - SBI Card",
             "Transaction alert: INR 750.00 spent on Axis Bank Credit Card XX9912 via UPI at Uber on 12-10-26 18:20:00. Avl Lmt: INR 60,000.00.",
             "Sent INR 300.00 from Kotak Credit Card XX7821 to Starbucks on 12-Oct-26 via UPI. Avl limit: INR 50,000.00.",
+            // Executed AutoPay debit containing UMN: must NOT be rejected
+            "Rs 499.00 debited from A/c XX1234 towards Netflix UPI AutoPay UMN: 1234567890. Ref 623829102812.",
         ] {
             assert!(!is_non_transaction(s), "{s}");
         }
     }
 }
-

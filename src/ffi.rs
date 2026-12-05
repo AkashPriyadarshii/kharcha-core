@@ -3,12 +3,17 @@
 //! fn takes/returns owned types only. New API? Wrap it here, never in core.
 
 use crate::{
-    categorize::categorize as categorize_core, dedupe::decide_capture as decide_capture_core,
-    engine, filter::TransactionFilter, money::parse_amount_paise,
-    non_transaction::is_non_transaction, categorize::normalize_merchant,
+    CaptureDecision, ExistingRow, ParsedTransaction, RecurringInput, RecurringSubscription, Rule,
+    RuleMatch, SmartRule, TxRow,
+    categorize::categorize as categorize_core,
+    categorize::normalize_merchant,
+    dedupe::decide_capture as decide_capture_core,
+    engine,
+    filter::TransactionFilter,
+    money::parse_amount_paise,
+    non_transaction::is_non_transaction,
     parser::encode_inbox_line as encode_inbox_line_core,
-    split::{simplify_debts as simplify_debts_core, split_bill_paisa, DebtSettlement},
-    CaptureDecision, ExistingRow, ParsedTransaction, Rule, TxRow,
+    split::{DebtSettlement, simplify_debts as simplify_debts_core, split_bill_paisa},
 };
 
 /// One balance input entry for offline debt simplification.
@@ -27,7 +32,11 @@ pub struct CaptureInput {
 }
 
 #[uniffi::export]
-pub fn parse_capture(sms_body: String, sender: String, timestamp_ms: i64) -> Option<ParsedTransaction> {
+pub fn parse_capture(
+    sms_body: String,
+    sender: String,
+    timestamp_ms: i64,
+) -> Option<ParsedTransaction> {
     engine::parse(&sms_body, &sender, timestamp_ms)
 }
 
@@ -99,6 +108,21 @@ pub fn max_batch_items() -> u64 {
 }
 
 #[uniffi::export]
+pub fn is_promotional_dlt_sender(sender: String) -> bool {
+    crate::dlt::is_promotional_sender(&sender)
+}
+
+#[uniffi::export]
+pub fn apply_smart_rules(merchant: String, rules: Vec<SmartRule>) -> Option<RuleMatch> {
+    crate::rules::apply_smart_rules(&merchant, &rules)
+}
+
+#[uniffi::export]
+pub fn detect_recurring_subscriptions(txns: Vec<RecurringInput>) -> Vec<RecurringSubscription> {
+    crate::recurring::detect_recurring(&txns)
+}
+
+#[uniffi::export]
 pub fn parse_amount(text: Option<String>) -> Option<i64> {
     parse_amount_paise(text.as_deref())
 }
@@ -124,14 +148,27 @@ mod tests {
 
     #[test]
     fn ffi_round_trips() {
-        let t = parse_capture("₹450 paid to Swiggy using UPI UPI Ref 123456789012".into(), "hdfcbk".into(), 1).unwrap();
+        let t = parse_capture(
+            "₹450 paid to Swiggy using UPI UPI Ref 123456789012".into(),
+            "hdfcbk".into(),
+            1,
+        )
+        .unwrap();
         assert_eq!(t.payment.merchant, "Swiggy");
         assert_eq!(t.sender, "HDFCBK");
         assert_eq!(parse_captures(vec![]).len(), 0);
         // Audit: prove uniffi nesting support, not just delegation.
         let mixed = parse_captures(vec![
-            CaptureInput { body: "₹450 paid to Swiggy".into(), sender: "gpay".into(), timestamp_ms: 1 },
-            CaptureInput { body: "just saying hi".into(), sender: "friend".into(), timestamp_ms: 2 },
+            CaptureInput {
+                body: "₹450 paid to Swiggy".into(),
+                sender: "gpay".into(),
+                timestamp_ms: 1,
+            },
+            CaptureInput {
+                body: "just saying hi".into(),
+                sender: "friend".into(),
+                timestamp_ms: 2,
+            },
         ]);
         assert_eq!(mixed.len(), 2);
         assert!(mixed[0].is_some() && mixed[1].is_none()); // Vec<Option<Record>>
@@ -142,15 +179,32 @@ mod tests {
         assert!(is_spam("OTP is 123456. Do not share with anyone.".into()));
         assert!(!is_spam("₹450 paid to Swiggy".into()));
         let rules = vec![Rule::new("swiggy", "builtin", 1)];
-        assert_eq!(categorize_merchant("Swiggy dinner".into(), rules.clone()).unwrap().category_id, Some(1));
+        assert_eq!(
+            categorize_merchant("Swiggy dinner".into(), rules.clone())
+                .unwrap()
+                .category_id,
+            Some(1)
+        );
         assert!(categorize_merchant("zzz".into(), rules).is_none()); // Option<Record> None-case
         assert_eq!(normalize_merchant_text("ZOMATO-UB".into()), "zomato ub");
-        assert!(encode_inbox_line("p".into(), "t".into(), "s".into()).contains("\"package\":\"p\""));
+        assert!(
+            encode_inbox_line("p".into(), "t".into(), "s".into()).contains("\"package\":\"p\"")
+        );
         let rows = vec![TxRow {
-            id: 1, amount_paise: 10000, merchant: "Zomato".into(), category_id: Some(1),
-            payment_method: "upi".into(), is_income: false, txn_ms: 5, note: None, upi_ref: None,
+            id: 1,
+            amount_paise: 10000,
+            merchant: "Zomato".into(),
+            category_id: Some(1),
+            payment_method: "upi".into(),
+            is_income: false,
+            txn_ms: 5,
+            note: None,
+            upi_ref: None,
         }];
-        let f = TransactionFilter { query: "zom".into(), ..Default::default() };
+        let f = TransactionFilter {
+            query: "zom".into(),
+            ..Default::default()
+        };
         assert_eq!(apply_filter(f, rows).len(), 1);
         assert_eq!(
             check_capture(Some("ABC12345".into()), 45000, false, 2000, Some(7), vec![]),
@@ -158,13 +212,18 @@ mod tests {
         );
         // Enum-with-fields variant across the boundary.
         let live = vec![ExistingRow {
-            upi_ref: Some("ABC12345".into()), amount_paise: 45000, is_income: false,
-            txn_ms: 1000, is_deleted: false, content_hash: None,
+            upi_ref: Some("ABC12345".into()),
+            amount_paise: 45000,
+            is_income: false,
+            txn_ms: 1000,
+            is_deleted: false,
+            content_hash: None,
         }];
         assert_eq!(
             check_capture(Some("ABC12345".into()), 45000, false, 2000, Some(7), live),
-            CaptureDecision::Skip { backfill_ref: false }
+            CaptureDecision::Skip {
+                backfill_ref: false
+            }
         );
     }
 }
-

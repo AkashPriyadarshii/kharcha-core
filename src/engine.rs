@@ -7,7 +7,7 @@
 //! signature (legacy Kotlin parser `BankParserFactory` order: specific senders first,
 //! generic fallback last).
 
-use crate::parser::{parse_upi_notification, ParsedPayment};
+use crate::parser::{ParsedPayment, parse_upi_notification};
 
 /// A parsed capture with provenance. Mirrors the legacy Kotlin parser's `ParsedTransaction`:
 /// sender + timestamp travel WITH the payment, not in a sidecar inbox line.
@@ -56,7 +56,9 @@ pub fn resolve_bank_from_sender(sender: &str) -> Option<&'static str> {
         s if s.contains("KOTAK") || s.contains("KBANK") => Some("Kotak"),
         s if s.contains("PNB") => Some("PNB"),
         s if s.contains("BOB") => Some("BOB"),
-        s if s.contains("CANARA") || s.contains("CANBNK") || s.contains("CANRAB") => Some("Canara Bank"),
+        s if s.contains("CANARA") || s.contains("CANBNK") || s.contains("CANRAB") => {
+            Some("Canara Bank")
+        }
         s if s.contains("UNIONB") || s.contains("UBI") => Some("Union Bank"),
         s if s.contains("IDFC") || s.contains("FIRSTB") => Some("IDFC"),
         s if s.contains("INDUS") || s.contains("INDSIN") => Some("IndusInd"),
@@ -74,7 +76,7 @@ pub fn resolve_bank_from_sender(sender: &str) -> Option<&'static str> {
 
 /// Sender-aware parse. Today every sender routes to the generic backend.
 pub fn parse(sms_body: &str, sender: &str, timestamp_ms: i64) -> Option<ParsedTransaction> {
-    if sms_body.len() > MAX_BODY_BYTES {
+    if sms_body.len() > MAX_BODY_BYTES || crate::dlt::is_promotional_sender(sender) {
         return None;
     }
     // Generic promo guard: WhatsApp/Telegram promo "50 credited to wallet/cashback"
@@ -84,9 +86,17 @@ pub fn parse(sms_body: &str, sender: &str, timestamp_ms: i64) -> Option<ParsedTr
         let sender_lc = sender.to_lowercase();
         let is_messaging_sender = sender_lc.contains("whatsapp") || sender_lc.contains("telegram");
         let looks_credited = lc.contains("credited");
-        let has_promo = lc.contains("wallet") || lc.contains("cashback") || lc.contains("reward") || lc.contains("supercoin") || lc.contains("voucher");
+        let has_promo = lc.contains("wallet")
+            || lc.contains("cashback")
+            || lc.contains("reward")
+            || lc.contains("supercoin")
+            || lc.contains("voucher");
         if is_messaging_sender && looks_credited && has_promo {
-            let has_anchor = sms_body.contains("UPI") || sms_body.contains("UTR") || sms_body.contains("Ref") || lc.contains("a/c") || lc.contains("bal");
+            let has_anchor = sms_body.contains("UPI")
+                || sms_body.contains("UTR")
+                || sms_body.contains("Ref")
+                || lc.contains("a/c")
+                || lc.contains("bal");
             if !has_anchor {
                 return None;
             }
@@ -96,14 +106,19 @@ pub fn parse(sms_body: &str, sender: &str, timestamp_ms: i64) -> Option<ParsedTr
     let sender_norm = sender.trim().to_uppercase();
 
     // Enrich missing bank_name from DLT sender header if body was anonymous
-    if payment.bank_name.is_none() {
-        if let Some(bank) = resolve_bank_from_sender(&sender_norm) {
-            payment.bank_name = Some(bank.to_string());
-        }
+    if payment.bank_name.is_none()
+        && let Some(bank) = resolve_bank_from_sender(&sender_norm)
+    {
+        payment.bank_name = Some(bank.to_string());
     }
 
     let content_hash = content_hash(&payment);
-    Some(ParsedTransaction { payment, sender: sender_norm, timestamp_ms, content_hash })
+    Some(ParsedTransaction {
+        payment,
+        sender: sender_norm,
+        timestamp_ms,
+        content_hash,
+    })
 }
 
 /// Max batch size. Per-item bytes are already capped by MAX_BODY_BYTES; this
@@ -132,10 +147,16 @@ fn content_hash(p: &ParsedPayment) -> u64 {
         .to_le_bytes()
         .into_iter()
         .chain([b'|', u8::from(p.is_income)])
-        .chain([b'|'])
+        .chain(*b"|")
         .chain(p.merchant.bytes().map(|b| b.to_ascii_lowercase()))
-        .chain([b'|'])
-        .chain(p.upi_ref.as_deref().unwrap_or("").bytes().map(|b| b.to_ascii_lowercase()))
+        .chain(*b"|")
+        .chain(
+            p.upi_ref
+                .as_deref()
+                .unwrap_or("")
+                .bytes()
+                .map(|b| b.to_ascii_lowercase()),
+        )
     {
         h ^= u64::from(b);
         h = h.wrapping_mul(0x100000001b3);
@@ -155,10 +176,25 @@ mod tests {
         assert_eq!(a.timestamp_ms, 1000);
         assert_eq!(a.payment.merchant, "Swiggy");
         // Same payment, other channel's casing AND sender, later clock → same hash.
-        let b = parse("INR 450.00 debited for SWIGGY. UPI Ref 123456789012", "HDFCBK", 999999).unwrap();
+        let b = parse(
+            "INR 450.00 debited for SWIGGY. UPI Ref 123456789012",
+            "HDFCBK",
+            999999,
+        )
+        .unwrap();
         assert_eq!(a.content_hash, b.content_hash);
-        let sms_side = parse("INR 450.00 debited for SWIGGY. UPI Ref 123456789012", "VD-HDFCBK", 5).unwrap();
-        let push_side = parse("₹450 paid to Swiggy using UPI UPI Ref 123456789012", "com.google.android.apps.nbu.paisa.user", 9000).unwrap();
+        let sms_side = parse(
+            "INR 450.00 debited for SWIGGY. UPI Ref 123456789012",
+            "VD-HDFCBK",
+            5,
+        )
+        .unwrap();
+        let push_side = parse(
+            "₹450 paid to Swiggy using UPI UPI Ref 123456789012",
+            "com.google.android.apps.nbu.paisa.user",
+            9000,
+        )
+        .unwrap();
         assert_eq!(sms_side.content_hash, push_side.content_hash);
         // Different amount → different hash.
         let c = parse(body.replace("450", "451").as_str(), "hdfcbk", 1000).unwrap();
@@ -181,7 +217,7 @@ mod tests {
 
     #[test]
     fn sms_and_push_same_payment_dedupe_contract() {
-        use crate::dedupe::{decide_capture, CaptureDecision, ExistingRow};
+        use crate::dedupe::{CaptureDecision, ExistingRow, decide_capture};
         let ts = 1_000_000_000_000i64;
         let row = |t: &crate::engine::ParsedTransaction, deleted: bool| ExistingRow {
             upi_ref: t.payment.upi_ref.clone(),
@@ -213,11 +249,23 @@ mod tests {
                 Some(sms.content_hash),
                 &[row(&push, false)]
             ),
-            CaptureDecision::Skip { backfill_ref: false }
+            CaptureDecision::Skip {
+                backfill_ref: false
+            }
         );
         // 2. Ref-less redelivery within the window → same content hash catches it.
-        let push_noref = parse("Sent! ₹200.00 to Swiggy", "com.google.android.apps.nbu.paisa.user", ts).unwrap();
-        let redelivery = parse("Sent! ₹200.00 to Swiggy", "com.google.android.apps.nbu.paisa.user", ts + 60_000).unwrap();
+        let push_noref = parse(
+            "Sent! ₹200.00 to Swiggy",
+            "com.google.android.apps.nbu.paisa.user",
+            ts,
+        )
+        .unwrap();
+        let redelivery = parse(
+            "Sent! ₹200.00 to Swiggy",
+            "com.google.android.apps.nbu.paisa.user",
+            ts + 60_000,
+        )
+        .unwrap();
         assert_eq!(push_noref.content_hash, redelivery.content_hash);
         assert_eq!(
             decide_capture(
@@ -228,7 +276,9 @@ mod tests {
                 Some(redelivery.content_hash),
                 &[row(&push_noref, false)]
             ),
-            CaptureDecision::Skip { backfill_ref: false }
+            CaptureDecision::Skip {
+                backfill_ref: false
+            }
         );
         // 3. ponytail: ref-less push (GPay banner drops the ref) then ref'd SMS
         // 45s later → insert. The ref lives inside the hash, so hashes differ
@@ -237,7 +287,12 @@ mod tests {
         // collapsing. Trade-off is a rare double-count when the push omits the
         // ref; a false merge eats real spend. Fix when GPay ships refs in all
         // banners: hash on amount|direction|merchant only, ref moves to gate 1.
-        let pw_noref = parse("Sent! ₹200.00 to Swiggy", "com.google.android.apps.nbu.paisa.user", ts).unwrap();
+        let pw_noref = parse(
+            "Sent! ₹200.00 to Swiggy",
+            "com.google.android.apps.nbu.paisa.user",
+            ts,
+        )
+        .unwrap();
         let sms_ref = parse(
             "INR 200.00 debited for SWIGGY via UPI. UPI Ref 123456789013",
             "VD-HDFCBK",

@@ -84,23 +84,27 @@ pub fn decide_capture(
     let live = |r: &ExistingRow| !r.is_deleted;
 
     // 1. Exact-ref gate (case-insensitive).
-    if let Some(c) = cand {
-        if existing.iter().any(|r| live(r) && ref_matches(r.upi_ref.as_deref(), Some(c))) {
-            return CaptureDecision::Skip { backfill_ref: false };
-        }
+    if let Some(c) = cand
+        && existing
+            .iter()
+            .any(|r| live(r) && ref_matches(r.upi_ref.as_deref(), Some(c)))
+    {
+        return CaptureDecision::Skip {
+            backfill_ref: false,
+        };
     }
 
     // 2. Content-hash gate: exact redelivery WITHIN the window, no ref needed.
     // Window-bound (audit): same content far apart in time is a genuine repeat
     // payment, not a redelivery — don't drop real spends. A carried ref is
     // backfilled onto the un-ref'd stored row (same content = same payment).
-    if let Some(h) = candidate_hash {
-        if let Some(r) = existing.iter().find(|r| {
+    if let Some(h) = candidate_hash
+        && let Some(r) = existing.iter().find(|r| {
             live(r) && r.content_hash == Some(h) && r.txn_ms.abs_diff(txn_ms) <= WINDOW_MS as u64
-        }) {
-            let backfill_ref = cand.is_some() && valid_ref(r.upi_ref.as_deref()).is_none();
-            return CaptureDecision::Skip { backfill_ref };
-        }
+        })
+    {
+        let backfill_ref = cand.is_some() && valid_ref(r.upi_ref.as_deref()).is_none();
+        return CaptureDecision::Skip { backfill_ref };
     }
 
     // 3. Cross-channel window: same amount + direction, ±5 min.
@@ -138,20 +142,38 @@ mod tests {
     use super::*;
 
     fn row(upi_ref: Option<&str>, amount_paise: i64, is_income: bool, txn_ms: i64) -> ExistingRow {
-        ExistingRow { upi_ref: upi_ref.map(str::to_string), amount_paise, is_income, txn_ms, is_deleted: false, content_hash: None }
+        ExistingRow {
+            upi_ref: upi_ref.map(str::to_string),
+            amount_paise,
+            is_income,
+            txn_ms,
+            is_deleted: false,
+            content_hash: None,
+        }
     }
 
     #[test]
     fn same_ref_skips_case_insensitive() {
         let ex = vec![row(Some("T2408123456"), 45000, false, 1000)];
         // Case-noise is one ref (audit #3): `t2408…` SMS vs `T2408…` push.
-        assert_eq!(decide_capture(Some("t2408123456"), 45000, false, 2000, Some(7), &ex), CaptureDecision::Skip { backfill_ref: false });
+        assert_eq!(
+            decide_capture(Some("t2408123456"), 45000, false, 2000, Some(7), &ex),
+            CaptureDecision::Skip {
+                backfill_ref: false
+            }
+        );
         // A different ref is a different payment → insert.
-        assert_eq!(decide_capture(Some("ABC12345"), 45000, false, 2000, Some(7), &ex), CaptureDecision::Insert);
+        assert_eq!(
+            decide_capture(Some("ABC12345"), 45000, false, 2000, Some(7), &ex),
+            CaptureDecision::Insert
+        );
         // Deleted rows don't block: re-capture after deletion inserts.
         let mut del = ex.clone();
         del[0].is_deleted = true;
-        assert_eq!(decide_capture(Some("t2408123456"), 45000, false, 2000, Some(7), &del), CaptureDecision::Insert);
+        assert_eq!(
+            decide_capture(Some("t2408123456"), 45000, false, 2000, Some(7), &del),
+            CaptureDecision::Insert
+        );
     }
 
     #[test]
@@ -168,13 +190,22 @@ mod tests {
         let ex_legacy = vec![row(None, 45000, false, 100_000)];
         assert_eq!(
             decide_capture(None, 45000, false, 160_000, None, &ex_legacy),
-            CaptureDecision::Skip { backfill_ref: false }
+            CaptureDecision::Skip {
+                backfill_ref: false
+            }
         );
         // Ref-less stored row, ref'd candidate, hash MISSING on stored row →
         // evidence of one payment is absent → insert (never backfill-eat a
         // genuine back-to-back same-amount tap, audit #1/#7).
         assert_eq!(
-            decide_capture(Some("BBBB2222"), 45000, false, 160_000, Some(88), &ex_legacy),
+            decide_capture(
+                Some("BBBB2222"),
+                45000,
+                false,
+                160_000,
+                Some(88),
+                &ex_legacy
+            ),
             CaptureDecision::Insert
         );
     }
@@ -182,15 +213,27 @@ mod tests {
     #[test]
     fn distinct_refs_are_back_to_back_inserts() {
         let ex = vec![row(Some("AAAA1111"), 45000, false, 100_000)];
-        assert_eq!(decide_capture(Some("BBBB2222"), 45000, false, 160_000, None, &ex), CaptureDecision::Insert);
+        assert_eq!(
+            decide_capture(Some("BBBB2222"), 45000, false, 160_000, None, &ex),
+            CaptureDecision::Insert
+        );
     }
 
     #[test]
     fn outside_window_or_different_side_inserts() {
         let ex = vec![row(None, 45000, false, 100_000)];
-        assert_eq!(decide_capture(None, 45000, false, 100_000 + WINDOW_MS + 1, None, &ex), CaptureDecision::Insert);
-        assert_eq!(decide_capture(None, 46000, false, 160_000, None, &ex), CaptureDecision::Insert);
-        assert_eq!(decide_capture(None, 45000, true, 160_000, None, &ex), CaptureDecision::Insert);
+        assert_eq!(
+            decide_capture(None, 45000, false, 100_000 + WINDOW_MS + 1, None, &ex),
+            CaptureDecision::Insert
+        );
+        assert_eq!(
+            decide_capture(None, 46000, false, 160_000, None, &ex),
+            CaptureDecision::Insert
+        );
+        assert_eq!(
+            decide_capture(None, 45000, true, 160_000, None, &ex),
+            CaptureDecision::Insert
+        );
     }
 
     #[test]
@@ -215,7 +258,9 @@ mod tests {
         let ex = vec![redelivered];
         assert_eq!(
             decide_capture(None, 45000, false, 100_000 + 60_000, Some(99), &ex),
-            CaptureDecision::Skip { backfill_ref: false }
+            CaptureDecision::Skip {
+                backfill_ref: false
+            }
         );
         // Same content an HOUR later is a genuine repeat order (audit #1):
         // never drop a real ₹150 Swiggy on the hash gate.
@@ -226,7 +271,14 @@ mod tests {
         // Legacy row without a hash → hash signal skips it, window expired → insert.
         let ex_legacy = vec![row(None, 45000, false, 100_000)];
         assert_eq!(
-            decide_capture(None, 45000, false, 100_000 + 3_600_000, Some(99), &ex_legacy),
+            decide_capture(
+                None,
+                45000,
+                false,
+                100_000 + 3_600_000,
+                Some(99),
+                &ex_legacy
+            ),
             CaptureDecision::Insert
         );
         // Same hash on a soft-deleted row → re-captures.

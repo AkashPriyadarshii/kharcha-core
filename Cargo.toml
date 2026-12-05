@@ -1,7 +1,7 @@
 [package]
 name = "kharcha-core"
-version = "0.1.4"
-edition = "2021"
+version = "0.2.0"
+edition = "2024"
 license = "MIT"
 repository = "https://github.com/AkashPriyadarshii/kharcha-core"
 description = "Deterministic core of the Kharcha UPI expense tracker: SMS parsing, spam rejection, categorization, money math, dedupe. Rule-based, no AI."
@@ -17,11 +17,12 @@ name = "demo"
 path = "src/bin/demo.rs"
 
 [dependencies]
-fancy-regex = "0.14"
-regex = "1.10"
-uniffi = "0.32.1"
+fancy-regex = "0.21.0"
+uniffi = "0.33.0"
+aho-corasick = "1.1"
 
 [profile.release]
+opt-level = "z"
 lto = true
 codegen-units = 1
 strip = true

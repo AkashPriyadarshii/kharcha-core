@@ -3,6 +3,16 @@
 Discipline: dated section per tag BEFORE tagging. The release workflow fails
 the build when `Cargo.toml` version and tag disagree.
 
+## v0.2.0 — 2026-12-05
+
+v0.2.0 release (94 tests, Rust 2024 edition):
+- Layer 0 DLT Sender-ID Gate (`dlt.rs`): drops TRAI DLT promotional (`-P`) SMS headers before heavy regexes while allowing `-T` (Transactional), `-S` (Service), and `-G` (Government) headers, plus `aho-corasick` bank/UPI sender recognition (`is_known_bank_sender`) covering Indian & global bank DLT codes.
+- NPCI UPI AutoPay Pre-Debit Guard (`non_transaction.rs`): rejects pre-debit / upcoming mandate alerts (`pre-debit`, `upcoming auto-pay`, `scheduled to be debited`, `due to be debited`) while keeping executed AutoPay debits.
+- Mobile Release Profile (`Cargo.toml`): `opt-level = "z"`, `lto = true`, `codegen-units = 1`, `strip = true` for compact Android/iOS UniFFI binaries.
+- Smart Rules Engine (`rules.rs`): priority-ordered condition -> action rules (`Contains`, `StartsWith`, `Exact`) for auto-categorization and merchant normalization.
+- Recurring Subscription Detection (`recurring.rs`): detects Weekly, Monthly, and Yearly merchant/amount cadences.
+- Dependencies & Edition: bumped `edition = "2024"`, `fancy-regex = "0.21.0"`, `uniffi = "0.33.0"`, and added `aho-corasick = "1.1"`.
+
 ## v0.1.3 — 2026-10-08
 
 UPI app push notification parser hardening & allowlist upgrade (77 tests):
