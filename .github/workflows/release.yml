@@ -6,6 +6,7 @@
 #                    re-trigger workflows, so this run must tag AND release.)
 name: release
 on:
+  workflow_dispatch:
   push:
     tags: ["v*"]
     branches: [main]
