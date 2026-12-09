@@ -6,7 +6,7 @@
 
 ## Current status
 
-**v0.2.0 (2026-12-05).** `edition = "2024"`, `[profile.release]` tuned for mobile UniFFI (`opt-level = "z"`, `lto = true`, `codegen-units = 1`, `strip = true`). 94 tests green (34 unit + 44 parity + 16 notifications), clippy zero warnings, three deps (`fancy-regex` 0.21.0 — Dart lookahead ports verbatim; `uniffi` 0.33.0 for the Kotlin/Swift bridge; `aho-corasick` 1.1 for bank DLT code lookup).
+**v0.2.0 (2026-12-05).** `edition = "2024"`, `[profile.release]` tuned for mobile UniFFI (`opt-level = "z"`, `lto = true`, `codegen-units = 1`, `strip = true`, `overflow-checks = true`). Direct deps: `regex` 1, `uniffi` 0.33.0 (Kotlin/Swift bridge); `proptest` 1.12 dev-only. Test count refreshed from `cargo test` output; clippy/fmt zero warnings.
 
 New in v0.2.0:
 - `src/dlt.rs`: Layer 0 TRAI DLT gate (`-P` promotional dropped; `-T`, `-S`, `-G` allowed) + `is_known_bank_sender`

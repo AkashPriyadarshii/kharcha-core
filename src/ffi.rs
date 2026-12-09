@@ -117,6 +117,14 @@ pub fn is_known_bank_sender(sender: String) -> bool {
     crate::dlt::is_known_bank_sender(&sender)
 }
 
+/// Booking-authority class for a sender: `"bank"`, `"commercial"` or
+/// `"untrusted"`. Kotlin applies the gate before insert; an absent/blank
+/// sender is returned as `"untrusted"` by core and treated as skip there.
+#[uniffi::export]
+pub fn sender_trust_class(sender: String) -> String {
+    crate::dlt::sender_trust_class(&sender).to_string()
+}
+
 #[uniffi::export]
 pub fn apply_smart_rules(merchant: String, rules: Vec<SmartRule>) -> Option<RuleMatch> {
     crate::rules::apply_smart_rules(&merchant, &rules)
@@ -150,6 +158,21 @@ pub fn encode_inbox_line(package: String, text: String, seen_at: String) -> Stri
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ffi_sender_trust_classes() {
+        // Bank: exact known DLT/bare bank codes.
+        assert_eq!(sender_trust_class("AD-HDFCBK-S".into()), "bank");
+        assert_eq!(sender_trust_class("hdfcbk".into()), "bank");
+        // Commercial: other alphabetic senders (transactional DLT + apps).
+        assert_eq!(sender_trust_class("AD-BLUEKART-T".into()), "commercial");
+        assert_eq!(sender_trust_class("com.example.pay".into()), "commercial");
+        // Untrusted: promo headers, personal/purely numeric and absent senders.
+        assert_eq!(sender_trust_class("AD-BLUEKART-P".into()), "untrusted");
+        assert_eq!(sender_trust_class("+919876543210".into()), "untrusted");
+        assert_eq!(sender_trust_class("9876543210".into()), "untrusted");
+        assert_eq!(sender_trust_class("".into()), "untrusted");
+    }
 
     #[test]
     fn ffi_round_trips() {

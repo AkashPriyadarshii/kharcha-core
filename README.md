@@ -43,7 +43,7 @@ Every UPI payment in India arrives as unstructured text first — an SMS, a push
 
 ## Features
 
-- **Layer 0 TRAI DLT Gate (`dlt.rs`):** Drops promotional `-P` headers (e.g. `AD-MYNTRA-P`, `XY-BRAND-P`) before running regexes, while allowing `-T` (Transactional), `-S` (Service), and `-G` (Government) headers. Includes `aho-corasick` bank/UPI sender recognition (`is_known_bank_sender`) across Indian and global bank DLT codes.
+- **Layer 0 TRAI DLT Gate (`dlt.rs`):** Drops promotional `-P` headers (e.g. `AD-MYNTRA-P`, `XY-BRAND-P`) before running regexes, while allowing `-T` (Transactional), `-S` (Service), and `-G` (Government) headers. Includes exact-match bank/UPI sender recognition (`is_known_bank_sender`) across Indian and global bank DLT codes.
 - **NPCI AutoPay PDN & Spam Guard (`non_transaction.rs`):** Rejects recharge prompts, OTPs, loan/voucher promos, collect requests, failures, and 24h-prior UPI AutoPay Pre-Debit Notifications (`pre-debit`, `is scheduled on`, `upcoming auto-pay`, `scheduled to be debited`, `mandate paused`/`revoked`) while keeping executed AutoPay debits intact.
 - **Smart Rules Engine (`rules.rs`):** Priority-ordered condition-to-action rules (`Contains`, `StartsWith`, `Exact`) for deterministic merchant normalization and auto-categorization.
 - **Recurring Subscription Detection (`recurring.rs`):** Detects `Weekly`, `Monthly`, and `Yearly` merchant/amount cadences from transaction history.
@@ -135,7 +135,7 @@ docs/                — INTEGRATION.md (humans), AGENT-INTEGRATION.md (agents)
 
 - **No per-bank fleet (v1.x):** Generic parser + DLT bank enrichment cover common formats without maintaining 190 separate bank parsers.
 - **No storage, clock, or network:** Pure functions only; callers own persistence, timestamps, and sync.
-- **No AI:** Deterministic regexes, `aho-corasick`, and rule maps only.
+- **No AI:** Deterministic regexes and rule maps only.
 - **No fraud detection:** Parsing text is this crate's scope; safety checks belong in the host app.
 - **No multi-currency amounts yet:** Reads `₹`/`Rs`/`INR`; foreign-currency-only SMS return `None`.
 
