@@ -8,9 +8,6 @@
 //! - `-S`: Service (implicit/explicit — may contain bank alerts)
 //! - `-T`: Transactional
 
-use aho_corasick::AhoCorasick;
-use std::sync::LazyLock;
-
 /// Returns `true` if `sender` is a TRAI DLT promotional (`-P`) header that
 /// should be dropped at Layer 0 before running heavy regexes.
 ///
@@ -246,21 +243,67 @@ const KNOWN_BANK_CODES: &[&str] = &[
     "ZENITH",
 ];
 
-static BANK_AC: LazyLock<AhoCorasick> = LazyLock::new(|| {
-    AhoCorasick::builder()
-        .ascii_case_insensitive(true)
-        .build(KNOWN_BANK_CODES)
-        .expect("static bank codes must compile")
-});
-
-/// Returns `true` if `sender` contains a known Indian or global bank/UPI DLT code
-/// (either bare like `HDFCBK` or DLT-wrapped like `AD-HDFCBK-S`, `VM-AXISBK-T`).
+/// Returns `true` if `sender` is a known Indian or global bank/UPI DLT code:
+/// bare (`HDFCBK`) or DLT-wrapped (`AD-HDFCBK-S`, `VM-AXISBK-T`). The sender
+/// core must match a registered code exactly — a sender merely containing a
+/// bank code as a substring does not claim that bank's identity.
 pub fn is_known_bank_sender(sender: &str) -> bool {
     let s = sender.trim();
     if s.is_empty() {
         return false;
     }
-    BANK_AC.is_match(s)
+    let core = dlt_core(s);
+    KNOWN_BANK_CODES
+        .iter()
+        .any(|code| code.eq_ignore_ascii_case(core))
+}
+
+/// Sender core of a DLT header: the middle segment of
+/// `<entity>-<header>-<category>`; for two-part shapes, whichever part is a
+/// registered code (`<entity>-<code>` or `<code>-<category>`); else the
+/// whole (bare) sender.
+fn dlt_core(s: &str) -> &str {
+    let parts: Vec<&str> = s.split('-').filter(|p| !p.is_empty()).collect();
+    match parts.len() {
+        0 => s,
+        1 => parts[0],
+        2 => {
+            if KNOWN_BANK_CODES
+                .iter()
+                .any(|c| c.eq_ignore_ascii_case(parts[0]))
+            {
+                parts[0]
+            } else {
+                parts[1]
+            }
+        }
+        _ => parts[1],
+    }
+}
+
+/// Sender trust class for booking authority:
+/// - `"bank"`: exact known bank/UPI sender core (see `is_known_bank_sender`).
+/// - `"commercial"`: any other alphabetic sender (DLT `-T`/`-S`/`-G` headers,
+///   app package names). May parse through the generic path; the caller
+///   decides booking vs suggestion.
+/// - `"untrusted"`: promo (`-P`) headers, personal-number senders (a person,
+///   not a service), purely numeric senders, and empty senders. Must never
+///   auto-book.
+///
+/// Classification only — enforcing it (suggest-only for untrusted) is the
+/// caller's job; `engine::parse` currently applies the `-P` gate alone.
+pub fn sender_trust_class(sender: &str) -> &'static str {
+    let s = sender.trim();
+    if s.is_empty() || is_promotional_sender(s) {
+        return "untrusted";
+    }
+    if is_known_bank_sender(s) {
+        return "bank";
+    }
+    if !s.chars().any(|c| c.is_ascii_alphabetic()) {
+        return "untrusted";
+    }
+    "commercial"
 }
 
 #[cfg(test)]

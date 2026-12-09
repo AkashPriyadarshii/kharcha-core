@@ -333,6 +333,44 @@ fn clean_merchant(raw: &str) -> String {
     }
 }
 
+/// Whole-word containment on an already-lowercased string (word chars are
+/// ASCII alphanumerics; everything else is a boundary).
+fn contains_word(lower: &str, word: &str) -> bool {
+    lower
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .any(|tok| tok == word)
+}
+
+/// Loan-repayment wording: an EMI/loan-account debit is a spend even when the
+/// payee is a broker or lender whose name also carries investment wording.
+fn is_loan_repayment(lower: &str) -> bool {
+    lower.contains("loan repayment")
+        || lower.contains("repayment of loan")
+        || lower.contains("loan a/c")
+        || lower.contains("loan account")
+        || lower.contains("towards loan")
+        || (lower.contains("loan") && contains_word(lower, "emi"))
+}
+
+/// Investment wording (clean-room categories): SIP / mutual-fund / demat /
+/// clearing / IPO-allotment / gold-bond style debits. Loan repayments are
+/// excluded first (above); plain credits never reach here (income-guarded).
+fn is_investment_wording(lower: &str) -> bool {
+    if is_loan_repayment(lower) {
+        return false;
+    }
+    contains_word(lower, "sip")
+        || contains_word(lower, "elss")
+        || contains_word(lower, "ipo")
+        || contains_word(lower, "demat")
+        || contains_word(lower, "folio")
+        || contains_word(lower, "broker")
+        || lower.contains("mutual fund")
+        || lower.contains("digital gold")
+        || lower.contains("sovereign gold")
+        || lower.contains("clearing corporation")
+}
+
 /// Parses `text` into a payment, or None if it isn't a payment notification
 /// (spam, no amount, or no payment verb — e.g. a casual "send me ₹200" chat).
 pub fn parse_upi_notification(text: &str) -> Option<ParsedPayment> {
@@ -421,6 +459,38 @@ pub fn parse_upi_notification(text: &str) -> Option<ParsedPayment> {
                 && !lower.contains("debited")
                 && !lower.contains("spent")
                 && !lower.contains("paid to")));
+
+    // Own-account transfer legs: both masks present and self/own wording (or
+    // a from-your-X to your-Y phrasing). The binary direction model cannot
+    // type a transfer, so the leg is pinned expense-side and typed via
+    // payment_method/note below — never booked as income.
+    let all_masks: Vec<String> = find_all(&ACCOUNT_MASK_RE, clean)
+        .iter()
+        .filter_map(|m| {
+            let span = span_of(clean, m.start(), m.end());
+            captures(&ACCOUNT_MASK_RE, span).and_then(|c| group(&c, 1))
+        })
+        .collect();
+    let distinct_masks: Vec<&String> = {
+        let mut v: Vec<&String> = Vec::new();
+        for m in &all_masks {
+            if !v.contains(&m) {
+                v.push(m);
+            }
+        }
+        v
+    };
+    let is_own_transfer = distinct_masks.len() >= 2
+        && (lower.contains("self transfer")
+            || lower.contains("own account")
+            // Bare "from your ... to your ..." also matches P2P sends to a
+            // person ("to your friend's A/c"); require both account-type
+            // words before treating the legs as own-account.
+            || (lower.contains("from your")
+                && lower.contains("to your")
+                && lower.contains("savings")
+                && lower.contains("current")));
+    let is_income = if is_own_transfer { false } else { is_income };
 
     // 3. Merchant extraction.
     let mut merchant: Option<String> = None;
@@ -644,6 +714,18 @@ pub fn parse_upi_notification(text: &str) -> Option<ParsedPayment> {
     if let Some(sn) = spender_note {
         note = Some(sn);
         payment_method = Some("UPI_CIRCLE".to_string());
+    } else if is_own_transfer {
+        payment_method = Some("TRANSFER".to_string());
+        if distinct_masks.len() >= 2 {
+            note = Some(format!(
+                "from {} to {}",
+                distinct_masks[0], distinct_masks[1]
+            ));
+        }
+    } else if !is_income && is_investment_wording(&lower) {
+        // Investment wording outranks plain expense (and UPI/card channels);
+        // loan repayments and incoming credits are already excluded.
+        payment_method = Some("INVESTMENT".to_string());
     } else if let Some(fn_str) = forex_note {
         note = Some(fn_str);
         payment_method = Some("INTERNATIONAL_UPI".to_string());
@@ -661,6 +743,19 @@ pub fn parse_upi_notification(text: &str) -> Option<ParsedPayment> {
         && lower.contains("upi")
     {
         payment_method = Some("RUPAY_CC".to_string());
+    } else if !is_income
+        && lower.contains("credit card")
+        && !lower.contains("bill")
+        && (lower.contains("spent") || lower.contains("purchase") || lower.contains("charged"))
+    {
+        // Credit-card spend, typed apart from debit-card spend and from
+        // paying the card bill out of a bank account.
+        payment_method = Some("CREDIT_CARD".to_string());
+    } else if !is_income
+        && lower.contains("debit card")
+        && (lower.contains("spent") || lower.contains("purchase"))
+    {
+        payment_method = Some("DEBIT_CARD".to_string());
     } else if lower.contains("credit card")
         || lower.contains("debit card")
         || lower.contains("rupay")
@@ -670,6 +765,9 @@ pub fn parse_upi_notification(text: &str) -> Option<ParsedPayment> {
         payment_method = Some("UPI".to_string());
     }
 
+    let needs_review = used_contextual_amount
+        || used_fallback_merchant
+        || (merchant == "Unknown" && account_mask.is_none() && balance_paise.is_none());
     Some(ParsedPayment {
         amount_paise,
         merchant,
@@ -678,7 +776,10 @@ pub fn parse_upi_notification(text: &str) -> Option<ParsedPayment> {
         balance_paise,
         account_mask,
         bank_name,
-        needs_review: used_contextual_amount || used_fallback_merchant,
+        // Corroboration (computed above): no merchant, no account/card mask
+        // and no balance/limit figure = bare amount+verb guess, flagged for
+        // review but still booked (rejection would lose real payments).
+        needs_review,
         payment_method,
         note,
     })
