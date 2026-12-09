@@ -3,17 +3,16 @@
 //! return None before parsing.
 //!
 //! Pattern notes (parity with Dart `RegExp`, `caseSensitive: false`, non-unicode):
-//! - `fancy-regex 0.14` rejects `(?-u)` (`NonUnicodeUnsupported`), so ASCII
-//!   parity is mechanical: every `\d`→`[0-9]`, every `\s`→`[ \t\n\x0B\f\r]`
+//! - ASCII parity is mechanical: every `\d`→`[0-9]`, every `\s`→`[ \t\n\x0B\f\r]`
 //!   (Dart's ASCII whitespace set). `\b` stays Unicode-aware — the only
 //!   divergence, and only when non-ASCII word chars touch ASCII keywords;
 //!   the parity corpus is real-world SMS (ASCII) and proves the behavior.
 //! - Otherwise patterns are verbatim from the Dart source so the two files
-//!   stay diffable.
+//!   stay diffable. No lookarounds were ever needed here.
 
 use std::sync::LazyLock;
 
-use fancy_regex::Regex;
+use regex::Regex;
 
 /// Case-insensitive prefix; single place to change.
 pub(crate) const ASCII_CI: &str = "(?i:";
@@ -101,8 +100,83 @@ fn compiled() -> &'static Regex {
     &RE
 }
 
-/// True if `text` is a non-transaction message. Engine errors fail open
-/// (false = keep parsing); static patterns are covered by tests below.
+fn word_tokens(text: &str) -> Vec<&str> {
+    text.split(|c: char| !c.is_ascii_alphanumeric() && c != '\'')
+        .filter(|t| !t.is_empty())
+        .collect()
+}
+
+fn token_is_negation(tok: &str) -> bool {
+    tok == "not" || tok == "no" || tok == "without" || tok.ends_with("n't")
+}
+
+fn has_unnegated_word(text: &str, word: &str) -> bool {
+    let tokens = word_tokens(text);
+    tokens.iter().enumerate().any(|(i, tok)| {
+        *tok == word
+            && !tokens[..i]
+                .iter()
+                .rev()
+                .take(3)
+                .any(|prior| token_is_negation(prior))
+    })
+}
+
+fn has_hold_state(text: &str) -> bool {
+    [
+        "authorised",
+        "authorized",
+        "pre-auth",
+        "preauth",
+        "pre-authorised",
+        "pre-authorized",
+        "pre auth",
+        "pre authorised",
+        "pre authorized",
+        "on hold",
+        "awaiting",
+    ]
+    .iter()
+    .any(|marker| text.contains(marker))
+}
+
+fn has_settled_verb(text: &str) -> bool {
+    ["debited", "spent", "charged"]
+        .iter()
+        .any(|verb| has_unnegated_word(text, verb))
+}
+
+fn has_completed_refund_credit(text: &str) -> bool {
+    ["credited", "deposited", "received", "refunded"]
+        .iter()
+        .any(|verb| has_unnegated_word(text, verb))
+}
+
+fn is_prospective_refund(text: &str) -> bool {
+    if !text.contains("refund") {
+        return false;
+    }
+    let future_reflect = [
+        "will reflect",
+        "will be reflected",
+        "will be credited",
+        "will be deposited",
+        "will be added",
+        "will hit",
+        "will reach",
+        "will show",
+    ]
+    .iter()
+    .any(|phrase| text.contains(phrase));
+    if future_reflect {
+        return true;
+    }
+    let has_destination_anchor = text.contains("processed to") || text.contains("processed into");
+    text.contains("processed") && !has_completed_refund_credit(text) && !has_destination_anchor
+}
+
+/// True if `text` is a non-transaction message. The pattern is static and
+/// covered by the tests below.
 pub fn is_non_transaction(text: &str) -> bool {
     let t = text.trim();
     let lc = t.to_lowercase();
@@ -114,7 +188,13 @@ pub fn is_non_transaction(text: &str) -> bool {
     {
         return false;
     }
-    compiled().is_match(t).unwrap_or(false)
+    if has_hold_state(&lc) && !has_settled_verb(&lc) {
+        return true;
+    }
+    if is_prospective_refund(&lc) {
+        return true;
+    }
+    compiled().is_match(t)
 }
 
 #[cfg(test)]

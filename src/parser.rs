@@ -5,11 +5,14 @@
 //!
 //! Regex notes: every pattern is verbatim from the Dart source wrapped in
 //! `(?i:...)`, with mechanical `\d`→`[0-9]` / `\s`→`[ \t\n\x0B\f\r]`
-//! (see `non_transaction.rs` for why).
+//! (see `non_transaction.rs` for why). Dart lookarounds are expressed
+//! without them: trailing positive lookahead became a consuming `(?:...)` after the
+//! lazy merchant capture (only capture groups are read), and leading
+//! negative lookaheads became the post-match exclusion filters below.
 
 use std::sync::LazyLock;
 
-use fancy_regex::{Captures, Regex};
+use regex::{Captures, Regex};
 
 use crate::money::parse_amount_paise;
 use crate::non_transaction::{ASCII_CI, is_non_transaction};
@@ -73,19 +76,19 @@ static_re!(
 );
 static_re!(
     BANK_NARRATION_RE,
-    r"UPI\/(?:(?:DR|CR|P2A|P2M|P2P|REV)\/)?([0-9]+)\/([A-Za-z0-9][A-Za-z0-9 &\-_]{0,60}?)(?=[ \t\n\x0B\f\r]*\.[ \t\n\x0B\f\r]+|[ \t\n\x0B\f\r]*\.$|[ \t\n\x0B\f\r]+(?:Avl|Available|Bal|Balance|Limit|Ref|UPI)|\/|$)"
+    r"UPI\/(?:(?:DR|CR|P2A|P2M|P2P|REV)\/)?([0-9]+)\/([A-Za-z0-9][A-Za-z0-9 &\-_]{0,60}?)(?:[ \t\n\x0B\f\r]*\.[ \t\n\x0B\f\r]+|[ \t\n\x0B\f\r]*\.$|[ \t\n\x0B\f\r]+(?:Avl|Available|Bal|Balance|Limit|Ref|UPI)|\/|$)"
 );
 static_re!(
     INCOME_CREDITED_BY_RE,
-    r"credited[ \t\n\x0B\f\r]+(?:by|with)[ \t\n\x0B\f\r]+(?!(?:rs\.?|inr|₹|you|your|upi|ref|bank)\b)([A-Za-z0-9_][A-Za-z0-9 &.\-_@]{1,60}?)(?=[ \t\n\x0B\f\r]+(?:to|into|in|via|using|on|for)|[ \t\n\x0B\f\r]*\.?$|\(|Ref|UPI|Bal)"
+    r"credited[ \t\n\x0B\f\r]+(?:by|with)[ \t\n\x0B\f\r]+([A-Za-z0-9_][A-Za-z0-9 &.\-_@]{1,60}?)(?:[ \t\n\x0B\f\r]+(?:to|into|in|via|using|on|for)|[ \t\n\x0B\f\r]*\.?$|\(|Ref|UPI|Bal)"
 );
 static_re!(
     WALLET_MERCHANT_RE,
-    r"(?:to|in|into|in)[ \t\n\x0B\f\r]+(?:your[ \t\n\x0B\f\r]+)?([A-Za-z0-9][A-Za-z0-9 &.\-]{1,30}?)[ \t\n\x0B\f\r]+wallet(?=[ \t\n\x0B\f\r]*\.|$)"
+    r"(?:to|in|into|in)[ \t\n\x0B\f\r]+(?:your[ \t\n\x0B\f\r]+)?([A-Za-z0-9][A-Za-z0-9 &.\-]{1,30}?)[ \t\n\x0B\f\r]+wallet(?:[ \t\n\x0B\f\r]*\.|$)"
 );
 static_re!(
     GPAY_MERCHANT_RE,
-    r"·[ \t\n\x0B\f\r]*([A-Za-z0-9][A-Za-z0-9 &.\-]{1,60}?)(?=[ \t\n\x0B\f\r]*·|[ \t\n\x0B\f\r]+UPI|[ \t\n\x0B\f\r]+Ref|$)"
+    r"·[ \t\n\x0B\f\r]*([A-Za-z0-9][A-Za-z0-9 &.\-]{1,60}?)(?:[ \t\n\x0B\f\r]*·|[ \t\n\x0B\f\r]+UPI|[ \t\n\x0B\f\r]+Ref|$)"
 );
 // Deliberate improvement over Dart (owner-approved, 2026-09-16 research):
 // Dart blocks ALL digit-start merchants (`\d` in the lookahead + `\d+` in
@@ -96,26 +99,25 @@ static_re!(
     RECIPIENT_MERCHANT_RE,
     concat!(
         r"(?:spent on .*? at|(?:paid|payment|transferred|sent)[ \t\n\x0B\f\r]+(?:(?:₹|rs\.?|inr)[ \t\n\x0B\f\r]*[0-9,.]+[ \t\n\x0B\f\r]+)?(?:to|at|on)|paid to|transferred to|sent to|payment to|sent .{0,12}to|done at|\bto\b|\bat\b)[ \t\n\x0B\f\r]+",
-        r"(?!(?:you|your|rs\.?|inr|₹)\b)(?![0-9]{1,7}\b|[0-9]{11,}\b(?!@))([+A-Za-z0-9_][A-Za-z0-9 &.\-_@]{1,60}?)(?=,|\.|$|:|[ \t\n\x0B\f\r]+(?:of[ \t\n\x0B\f\r]*(?:₹|Rs\.?|INR|[0-9])|upi|ref|utr|trans|txn|bal|balance|on[ \t\n\x0B\f\r]+[0-9]|on[ \t\n\x0B\f\r]+[A-Za-z]|at[ \t\n\x0B\f\r]+[0-9]|money|into|via|bank|a/c|by|from|using|credited|debited|successful|is[ \t\n\x0B\f\r]+successful|was[ \t\n\x0B\f\r]+successful))",
+        r"([+A-Za-z0-9_][A-Za-z0-9 &.\-_@]{1,60}?)(?:,|\.|$|:|[ \t\n\x0B\f\r]+(?:of[ \t\n\x0B\f\r]*(?:₹|Rs\.?|INR|[0-9])|upi|ref|utr|trans|txn|bal|balance|on[ \t\n\x0B\f\r]+[0-9]|on[ \t\n\x0B\f\r]+[A-Za-z]|at[ \t\n\x0B\f\r]+[0-9]|money|into|via|bank|a/c|by|from|using|credited|debited|successful|is[ \t\n\x0B\f\r]+successful|was[ \t\n\x0B\f\r]+successful))",
     )
 );
 static_re!(
     FALLBACK_MERCHANT_RE,
     concat!(
         r"(?:from|towards|for|debited (?:at|from))[ \t\n\x0B\f\r]+",
-        r"(?!(?:you|your|a/c|acct|account|rs\.?|inr|₹)\b)(?![0-9]{1,7}\b|[0-9]{11,}\b)([A-Za-z0-9_][A-Za-z0-9 &.\-_@]{1,60}?)(?=,|\.|$|:|[ \t\n\x0B\f\r]+(?:of[ \t\n\x0B\f\r]*(?:₹|Rs\.?|INR|[0-9])|upi|ref|utr|trans|txn|bal|balance|on[ \t\n\x0B\f\r]+[0-9]|on[ \t\n\x0B\f\r]+[A-Za-z]|at[ \t\n\x0B\f\r]+[0-9]|money|into|via|bank|a/c|by|from|using|credited|debited|successful|is[ \t\n\x0B\f\r]+successful|was[ \t\n\x0B\f\r]+successful))",
+        r"([A-Za-z0-9_][A-Za-z0-9 &.\-_@]{1,60}?)(?:,|\.|$|:|[ \t\n\x0B\f\r]+(?:of[ \t\n\x0B\f\r]*(?:₹|Rs\.?|INR|[0-9])|upi|ref|utr|trans|txn|bal|balance|on[ \t\n\x0B\f\r]+[0-9]|on[ \t\n\x0B\f\r]+[A-Za-z]|at[ \t\n\x0B\f\r]+[0-9]|money|into|via|bank|a/c|by|from|using|credited|debited|successful|is[ \t\n\x0B\f\r]+successful|was[ \t\n\x0B\f\r]+successful))",
     )
 );
 static_re!(
     MANDATE_MERCHANT_RE,
-    r"(?:mandate|autopay|standing instruction|nach|si|auto-debit|subscription)[ \t\n\x0B\f\r]+(?:for|towards|to)[ \t\n\x0B\f\r]+([A-Za-z0-9][A-Za-z0-9 &.\-@]{1,60}?)(?=,|\.|$|:|[ \t\n\x0B\f\r]+(?:of[ \t\n\x0B\f\r]*(?:₹|Rs\.?|INR|[0-9])|upi|ref|utr|trans|txn|bal|balance|on|via|using|successful|is|was))"
+    r"(?:mandate|autopay|standing instruction|nach|si|auto-debit|subscription)[ \t\n\x0B\f\r]+(?:for|towards|to)[ \t\n\x0B\f\r]+([A-Za-z0-9][A-Za-z0-9 &.\-@]{1,60}?)(?:,|\.|$|:|[ \t\n\x0B\f\r]+(?:of[ \t\n\x0B\f\r]*(?:₹|Rs\.?|INR|[0-9])|upi|ref|utr|trans|txn|bal|balance|on|via|using|successful|is|was))"
 );
 static DIRECT_PAYEE_RE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(concat!(
         r"(?i:(?:transferred|sent|paid)[ \t\n\x0B\f\r]+(?:(?:₹|rs\.?|inr)[ \t\n\x0B\f\r]*[0-9,.]+[ \t\n\x0B\f\r]+|[0-9,.]+[ \t\n\x0B\f\r]*(?:₹|rs\.?|inr)[ \t\n\x0B\f\r]+))",
-        r"(?!(?i:(?:from|using|via|on|at|to|through|for|is|was|by|your|a/c|acct|account|rs\.?|inr|₹|instantly|successfully))\b)",
         r"([A-Z][A-Za-z0-9 &.\-@]{1,40}?)",
-        r"(?=[ \t\n\x0B\f\r]+(?i:(?:via|using|on|Ref|UPI|UTR|is|was|successful|successfully))|[ \t\n\x0B\f\r]*[.,:]|$)"
+        r"(?:[ \t\n\x0B\f\r]+(?i:(?:via|using|on|Ref|UPI|UTR|is|was|successful|successfully))|[ \t\n\x0B\f\r]*[.,:]|$)"
     )).unwrap()
 });
 static_re!(
@@ -124,16 +126,23 @@ static_re!(
 );
 static_re!(
     UPI_REF_RE,
-    r"(?:upi[ \t\n\x0B\f\r]*ref(?:erence)?(?:[ \t\n\x0B\f\r]*no)?|\bupi\b|utr(?:[ \t\n\x0B\f\r]*no)?|rrn|ref(?:erence)?[ \t\n\x0B\f\r]*(?:id|no)?|trans(?:action)?[ \t\n\x0B\f\r]*id|txn[ \t\n\x0B\f\r]*id)[ \t\n\x0B\f\r]*[:#-]?[ \t\n\x0B\f\r]*([A-Za-z0-9]{8,22})"
+    r"(?:upi[ \t\n\x0B\f\r]*ref(?:erence)?(?:[ \t\n\x0B\f\r]*no)?|\bupi\b|utr(?:[ \t\n\x0B\f\r]*no)?|rrn|ref(?:erence)?[ \t\n\x0B\f\r]*(?:id|no)?|trans(?:action)?[ \t\n\x0B\f\r]*id|txn[ \t\n\x0B\f\r]*id)[ \t\n\x0B\f\r]*[:#-]?[ \t\n\x0B\f\r]*([A-Za-z0-9]{8,32})"
 );
 static_re!(UPI_REF_BARE_RE, r"\b([0-9]{12})\b");
+static_re!(EMI_WORD_RE, r"\bEMI\b");
+static_re!(
+    WAS_NOT_DEBITED_RE,
+    r"\b(?:was[ \t\n\x0B\f\r]+not|wasn't)[ \t\n\x0B\f\r]+debited\b"
+);
+static_re!(CHARGE_WORD_RE, r"\bcharges?\b");
+static_re!(DEBITED_WORD_RE, r"\bdebited\b");
 static_re!(
     INFO_MERCHANT_RE,
-    r"Info[:\-][ \t\n\x0B\f\r]*(?:UPI\/(?:DR|CR|P2A|P2M|P2P|REV)\/[0-9]+\/|UPI\/[0-9]+\/)?([A-Za-z0-9][A-Za-z0-9 &.\-@]{1,60}?)(?=[ \t\n\x0B\f\r]*\.|[ \t\n\x0B\f\r]+(?:Avl|Available|Bal|Balance|Limit|Ref|UPI|Call)|$)"
+    r"Info[:\-][ \t\n\x0B\f\r]*(?:UPI\/(?:DR|CR|P2A|P2M|P2P|REV)\/[0-9]+\/|UPI\/[0-9]+\/)?([A-Za-z0-9][A-Za-z0-9 &.\-@]{1,60}?)(?:[ \t\n\x0B\f\r]*\.|[ \t\n\x0B\f\r]+(?:Avl|Available|Bal|Balance|Limit|Ref|UPI|Call)|$)"
 );
 static_re!(
     INCOME_MID_SENDER_RE,
-    r"credited[ \t\n\x0B\f\r]+(?:by|with)[ \t\n\x0B\f\r]+(?:(?:₹|rs\.?|inr)[ \t\n\x0B\f\r]*[0-9,.]+[ \t\n\x0B\f\r]+)?(?:on[ \t\n\x0B\f\r]+[^ \t\n\x0B\f\r]+[ \t\n\x0B\f\r]+)?by[ \t\n\x0B\f\r]+([A-Za-z0-9][A-Za-z0-9 &.\-]{1,60}?)(?=[ \t\n\x0B\f\r]*\(|[ \t\n\x0B\f\r]+(?:Ref|UPI|Bal|Available)|$)"
+    r"credited[ \t\n\x0B\f\r]+(?:by|with)[ \t\n\x0B\f\r]+(?:(?:₹|rs\.?|inr)[ \t\n\x0B\f\r]*[0-9,.]+[ \t\n\x0B\f\r]+)?(?:on[ \t\n\x0B\f\r]+[^ \t\n\x0B\f\r]+[ \t\n\x0B\f\r]+)?by[ \t\n\x0B\f\r]+([A-Za-z0-9][A-Za-z0-9 &.\-]{1,60}?)(?:[ \t\n\x0B\f\r]*\(|[ \t\n\x0B\f\r]+(?:Ref|UPI|Bal|Available)|$)"
 );
 static_re!(
     ACCOUNT_MASK_RE,
@@ -158,7 +167,7 @@ static_re!(
     // Slice E: filler words after the keyword ("limit is …", "Balance
     // available …") still mark the following figure as limit/balance, never
     // the transaction amount. Real footers ("Avl Lmt: …") are unaffected.
-    r"\b(?:bal|balance|avl[ \t\n\x0B\f\r]*(?:bal|balance|lmt|limit)|available[ \t\n\x0B\f\r]*(?:credit[ \t\n\x0B\f\r]*limit|bal|balance|limit)|avail[ \t\n\x0B\f\r]*lmt|clr[ \t\n\x0B\f\r]*bal|net[ \t\n\x0B\f\r]*bal|limit|credit[ \t\n\x0B\f\r]*limit)(?:[ \t\n\x0B\f\r]+(?:is|was|remaining|available))?[ \t\n\x0B\f\r:=-]*$"
+    r"\b(?:bal|balance|avl[ \t\n\x0B\f\r]*(?:bal|balance|lmt|limit)|available[ \t\n\x0B\f\r]*(?:credit[ \t\n\x0B\f\r]*limit|bal|balance|limit)|avail[ \t\n\x0B\f\r]*lmt|clr[ \t\n\x0B\f\r]*bal|net[ \t\n\x0B\f\r]*bal|limit|credit[ \t\n\x0B\f\r]*limit|outstanding|total[ \t\n\x0B\f\r]+outstanding|total[ \t\n\x0B\f\r]+due|amount[ \t\n\x0B\f\r]+due|minimum[ \t\n\x0B\f\r]+due|min[ \t\n\x0B\f\r]+due)(?:[ \t\n\x0B\f\r]+(?:is|was|remaining|available))?[ \t\n\x0B\f\r:=-]*$"
 );
 static_re!(
     ACCOUNT_PREFIX_RE,
@@ -170,11 +179,11 @@ static_re!(
 );
 static_re!(
     UPI_CIRCLE_RE,
-    r"(?:by delegated user|payment made by)[ \t\n\x0B\f\r]+([A-Za-z0-9_][A-Za-z0-9 ]{1,40}?)[ \t\n\x0B\f\r]+(?:at|to)[ \t\n\x0B\f\r]+([A-Za-z0-9_][A-Za-z0-9 &.\-_@]{1,60}?)(?=[ \t\n\x0B\f\r]*(?:\.|,)|[ \t\n\x0B\f\r]+(?:on|via|Ref|UTR|Circle|at|Avail|Avl)|$)"
+    r"(?:by delegated user|payment made by)[ \t\n\x0B\f\r]+([A-Za-z0-9_][A-Za-z0-9 ]{1,40}?)[ \t\n\x0B\f\r]+(?:at|to)[ \t\n\x0B\f\r]+([A-Za-z0-9_][A-Za-z0-9 &.\-_@]{1,60}?)(?:[ \t\n\x0B\f\r]*(?:\.|,)|[ \t\n\x0B\f\r]+(?:on|via|Ref|UTR|Circle|at|Avail|Avl)|$)"
 );
 static_re!(
     CARD_UPI_MERCHANT_RE,
-    r"(?:on|with)[ \t\n\x0B\f\r]+(?:credit card|rupay cc|rupay card|rupay|card|credit line)[^.\n]*?(?:via upi|using upi)[ \t\n\x0B\f\r]+(?:to|at)[ \t\n\x0B\f\r]+([+A-Za-z0-9_][A-Za-z0-9 &.\-_@]{1,60}?)(?=,|\.|$|:|[ \t\n\x0B\f\r]+(?:of|upi|ref|utr|trans|txn|bal|avail|total|on|at))"
+    r"(?:on|with)[ \t\n\x0B\f\r]+(?:credit card|rupay cc|rupay card|rupay|card|credit line)[^.\n]*?(?:via upi|using upi)[ \t\n\x0B\f\r]+(?:to|at)[ \t\n\x0B\f\r]+([+A-Za-z0-9_][A-Za-z0-9 &.\-_@]{1,60}?)(?:,|\.|$|:|[ \t\n\x0B\f\r]+(?:of|upi|ref|utr|trans|txn|bal|avail|total|on|at))"
 );
 static_re!(
     FOREIGN_CURRENCY_RE,
@@ -210,35 +219,189 @@ static_re!(
 );
 static_re!(
     REFUND_MERCHANT_RE,
-    r"refund[ \t\n\x0B\f\r]+(?:of[ \t\n\x0B\f\r]+(?:(?:₹|rs\.?|inr)[ \t\n\x0B\f\r]*[0-9,.]+[ \t\n\x0B\f\r]+)?)?from[ \t\n\x0B\f\r]+([A-Za-z0-9_][A-Za-z0-9 &.\-_@]{1,60}?)(?=,|\.|$|:|[ \t\n\x0B\f\r]+(?:upi|ref|utr|trans|txn|bal|avail|avl|processed|completed|successful|credited|paid|is|was))"
+    r"refund[ \t\n\x0B\f\r]+(?:of[ \t\n\x0B\f\r]+(?:(?:₹|rs\.?|inr)[ \t\n\x0B\f\r]*[0-9,.]+[ \t\n\x0B\f\r]+)?)?from[ \t\n\x0B\f\r]+([A-Za-z0-9_][A-Za-z0-9 &.\-_@]{1,60}?)(?:,|\.|$|:|[ \t\n\x0B\f\r]+(?:upi|ref|utr|trans|txn|bal|avail|avl|processed|completed|successful|credited|paid|is|was))"
 );
 static_re!(
     INCOME_SENDER_RE,
     r"^([A-Za-z0-9][A-Za-z0-9 &.\-@]{1,60}?)[ \t\n\x0B\f\r]+(?:sent|paid|transferred|given|credited)"
 );
 
-fn group(caps: &Captures<'_, str>, i: usize) -> Option<String> {
+fn group(caps: &Captures<'_>, i: usize) -> Option<String> {
     caps.get(i).map(|m| m.as_str().to_string())
 }
 
-/// Engine hiccups fail closed to None (not-a-payment); static patterns are
-/// covered by the parity suite, so a live Err means pathological input.
 fn is_match(re: &Regex, text: &str) -> bool {
-    re.is_match(text).unwrap_or(false)
+    re.is_match(text)
 }
-fn captures<'a>(re: &Regex, text: &'a str) -> Option<Captures<'a, str>> {
-    re.captures(text).unwrap_or(None)
+fn captures<'a>(re: &Regex, text: &'a str) -> Option<Captures<'a>> {
+    re.captures(text)
 }
-fn find_all<'a>(re: &Regex, text: &'a str) -> Vec<fancy_regex::Match<'a>> {
-    re.find_iter(text).filter_map(|r| r.ok()).collect()
+fn find_all<'a>(re: &Regex, text: &'a str) -> Vec<regex::Match<'a>> {
+    re.find_iter(text).collect()
 }
 fn replace_all(re: &Regex, text: &str, rep: &str) -> String {
     re.replace_all(text, rep).into_owned()
 }
 
+fn is_word_char(c: char) -> bool {
+    c.is_alphanumeric() || c == '_'
+}
+
+/// ASCII-case-insensitive prefix strip (the excluded words are ASCII except
+/// the currency symbol, which `eq_ignore_ascii_case` compares byte-exact).
+fn strip_prefix_ci<'a>(s: &'a str, word: &str) -> Option<&'a str> {
+    let head = s.get(..word.len())?;
+    if head.eq_ignore_ascii_case(word) {
+        Some(&s[word.len()..])
+    } else {
+        None
+    }
+}
+
+/// Post-match equivalent of a negative lookahead for `(?:word)\b` at the
+/// capture start: the suffix starts with `word` and a word boundary
+/// follows it. The old
+/// `rs\.?\b` needs only `"rs"`: a following `.` is itself a boundary.
+fn starts_with_word_at_boundary(suffix: &str, word: &str) -> bool {
+    let Some(rest) = strip_prefix_ci(suffix, word) else {
+        return false;
+    };
+    match word.chars().last() {
+        Some(last) => {
+            let next_is_word = rest.chars().next().is_some_and(is_word_char);
+            is_word_char(last) != next_is_word
+        }
+        None => false,
+    }
+}
+
+fn starts_with_excluded_word(suffix: &str, words: &[&str]) -> bool {
+    words
+        .iter()
+        .any(|w| starts_with_word_at_boundary(suffix, w))
+}
+
+/// Post-match equivalent of the digit-run negative lookahead (1–7 digits,
+/// or 11+ not followed by `@`, the `@` exception only where the old
+/// pattern had it): a 1–7 digit run at a boundary, or an 11+ digit run
+/// at a boundary not followed by `@`.
+fn starts_with_excluded_digit_run(suffix: &str, allow_at_after_long_run: bool) -> bool {
+    let run = suffix.bytes().take_while(|b| b.is_ascii_digit()).count();
+    if run == 0 {
+        return false;
+    }
+    let next = suffix[run..].chars().next();
+    if next.is_some_and(is_word_char) {
+        return false;
+    }
+    if (1..=7).contains(&run) {
+        return true;
+    }
+    run >= 11 && !(allow_at_after_long_run && next == Some('@'))
+}
+
+/// First capture (group `idx`) whose start passes `reject`; on rejection
+/// the search resumes one char past the rejected capture start, mirroring
+/// the old leading negative lookahead (the engine retried at the next
+/// position). Exclusion depends only on the capture-start suffix, never on
+/// the capture length, so skipping the rejected start is faithful.
+fn filtered_group(
+    re: &Regex,
+    text: &str,
+    idx: usize,
+    reject: impl Fn(&str) -> bool,
+) -> Option<String> {
+    let mut pos = 0;
+    while pos < text.len() {
+        let caps = re.captures_at(text, pos)?;
+        let m = caps.get(idx)?;
+        if !reject(&text[m.start()..]) {
+            return Some(m.as_str().to_string());
+        }
+        pos = m.start() + text[m.start()..].chars().next()?.len_utf8();
+    }
+    None
+}
+
+fn income_credited_by_merchant(text: &str) -> Option<String> {
+    filtered_group(&INCOME_CREDITED_BY_RE, text, 1, |s| {
+        starts_with_excluded_word(s, &["rs", "inr", "₹", "you", "your", "upi", "ref", "bank"])
+    })
+}
+
+fn recipient_merchant(text: &str) -> Option<String> {
+    filtered_group(&RECIPIENT_MERCHANT_RE, text, 1, |s| {
+        starts_with_excluded_word(s, &["you", "your", "rs", "inr", "₹"])
+            || starts_with_excluded_digit_run(s, true)
+    })
+}
+
+fn fallback_merchant(text: &str) -> Option<String> {
+    filtered_group(&FALLBACK_MERCHANT_RE, text, 1, |s| {
+        starts_with_excluded_word(
+            s,
+            &["you", "your", "a/c", "acct", "account", "rs", "inr", "₹"],
+        ) || starts_with_excluded_digit_run(s, false)
+    })
+}
+
+fn direct_payee_merchant(text: &str) -> Option<String> {
+    filtered_group(&DIRECT_PAYEE_RE, text, 1, |s| {
+        starts_with_excluded_word(
+            s,
+            &[
+                "from",
+                "using",
+                "via",
+                "on",
+                "at",
+                "to",
+                "through",
+                "for",
+                "is",
+                "was",
+                "by",
+                "your",
+                "a/c",
+                "acct",
+                "account",
+                "rs",
+                "inr",
+                "₹",
+                "instantly",
+                "successfully",
+            ],
+        )
+    })
+}
+
 /// Byte-slicing with a total guard. Match offsets into multibyte text can
 /// land on non-char-boundaries (Unicode `\b` handling) — `s[..i]` would
 /// panic across FFI. Fail-open to "" (prefix checks then simply don't match).
+fn is_emi_bounce(text: &str) -> bool {
+    is_match(&EMI_WORD_RE, text) && is_match(&WAS_NOT_DEBITED_RE, text)
+}
+
+fn amount_capture_from_match(m: regex::Match<'_>) -> Option<String> {
+    captures(&AMOUNT_RE, m.as_str()).and_then(|c| group(&c, 1))
+}
+
+fn find_emi_bounce_charge_amount(text: &str) -> Option<String> {
+    let was_not = find_all(&WAS_NOT_DEBITED_RE, text).into_iter().next()?;
+    let charge = CHARGE_WORD_RE.find_at(text, was_not.end())?;
+    let debited = DEBITED_WORD_RE.find_at(text, charge.end())?;
+    let amounts = find_all(&AMOUNT_RE, text);
+    let charge_amount = amounts
+        .iter()
+        .find(|m| m.start() >= charge.start() && m.start() < debited.start())
+        .or_else(|| {
+            amounts
+                .iter()
+                .find(|m| m.start() >= was_not.end() && m.start() < charge.start())
+        })?;
+    amount_capture_from_match(*charge_amount)
+}
+
 fn prefix_of(s: &str, end: usize) -> &str {
     s.get(..end).unwrap_or("")
 }
@@ -388,42 +551,41 @@ pub fn parse_upi_notification(text: &str) -> Option<ParsedPayment> {
     }
 
     // 1. Amount extraction.
-    // First non-balance-prefixed amount wins; if every amount looks like a
-    // balance ("Avail Bal: Rs 45,000. ... Rs 150"), fall back to the first —
-    // same as Dart's `??= allAmountMatches.firstOrNull`.
+    // First non-balance-prefixed amount wins. Balance/limit/outstanding-only
+    // figures are never reinstated as transaction amounts. An EMI bounce
+    // anchors to the separately debited charge, excluding `was not debited`.
     let mut used_contextual_amount = false;
     let group1 = |re: &Regex, text: &str| captures(re, text).and_then(|c| group(&c, 1));
 
     let first_group_in_span = |re: &Regex, span: (usize, usize)| {
         captures(re, span_of(clean, span.0, span.1)).and_then(|c| group(&c, 1))
     };
-    let mut raw: Option<String> = None;
-    for m in find_all(&AMOUNT_RE, clean) {
-        if !is_match(&BALANCE_PREFIX_RE, prefix_of(clean, m.start())) {
-            raw = first_group_in_span(&AMOUNT_RE, (m.start(), m.end()));
-            break;
-        }
-    }
-    if raw.is_none() {
-        raw = group1(&AMOUNT_RE, clean);
-    }
-    if raw.as_deref().is_none_or(|s: &str| s.is_empty()) {
-        for m in find_all(&AMOUNT_TRAILING_RE, clean) {
+    let raw = if is_emi_bounce(clean) {
+        find_emi_bounce_charge_amount(clean)
+    } else {
+        let mut raw: Option<String> = None;
+        for m in find_all(&AMOUNT_RE, clean) {
             if !is_match(&BALANCE_PREFIX_RE, prefix_of(clean, m.start())) {
-                raw = first_group_in_span(&AMOUNT_TRAILING_RE, (m.start(), m.end()));
+                raw = first_group_in_span(&AMOUNT_RE, (m.start(), m.end()));
                 break;
             }
         }
         if raw.is_none() {
-            raw = group1(&AMOUNT_TRAILING_RE, clean);
+            for m in find_all(&AMOUNT_TRAILING_RE, clean) {
+                if !is_match(&BALANCE_PREFIX_RE, prefix_of(clean, m.start())) {
+                    raw = first_group_in_span(&AMOUNT_TRAILING_RE, (m.start(), m.end()));
+                    break;
+                }
+            }
         }
-    }
-    if raw.as_deref().is_none_or(|s: &str| s.is_empty()) {
-        raw = group1(&CONTEXTUAL_AMOUNT_RE, clean);
-        if raw.as_deref().is_some_and(|s: &str| !s.is_empty()) {
-            used_contextual_amount = true;
+        if raw.as_deref().is_none_or(|s: &str| s.is_empty()) {
+            raw = group1(&CONTEXTUAL_AMOUNT_RE, clean);
+            if raw.as_deref().is_some_and(|s: &str| !s.is_empty()) {
+                used_contextual_amount = true;
+            }
         }
-    }
+        raw
+    };
     let raw = raw.filter(|s| !s.is_empty())?;
     let amount_paise = parse_amount_paise(Some(&raw.replace(',', "")))?;
     if amount_paise == 0 {
@@ -556,7 +718,7 @@ pub fn parse_upi_notification(text: &str) -> Option<ParsedPayment> {
 
     if is_income {
         if merchant.as_deref().is_none_or(|m: &str| m == "Unknown")
-            && let Some(cand) = group1(&FALLBACK_MERCHANT_RE, clean).map(|g| clean_merchant(&g))
+            && let Some(cand) = fallback_merchant(clean).map(|g| clean_merchant(&g))
             && cand != "Unknown"
         {
             merchant = Some(cand);
@@ -570,7 +732,7 @@ pub fn parse_upi_notification(text: &str) -> Option<ParsedPayment> {
             }
         }
         if merchant.as_deref().is_none_or(|m: &str| m == "Unknown")
-            && let Some(sender) = group1(&INCOME_CREDITED_BY_RE, clean)
+            && let Some(sender) = income_credited_by_merchant(clean)
         {
             let cand = clean_merchant(&sender);
             if cand.to_lowercase() != "you" && cand.to_lowercase() != "i" {
@@ -595,7 +757,7 @@ pub fn parse_upi_notification(text: &str) -> Option<ParsedPayment> {
     }
 
     if merchant.as_deref().is_none_or(|m: &str| m == "Unknown")
-        && let Some(cand) = group1(&RECIPIENT_MERCHANT_RE, clean).map(|g| clean_merchant(&g))
+        && let Some(cand) = recipient_merchant(clean).map(|g| clean_merchant(&g))
         && cand != "Unknown"
     {
         merchant = Some(cand);
@@ -603,7 +765,7 @@ pub fn parse_upi_notification(text: &str) -> Option<ParsedPayment> {
 
     // Direct payee without prepositions: "Transferred INR 500.00 Ramesh Kumar Ref 1234"
     if merchant.as_deref().is_none_or(|m: &str| m == "Unknown")
-        && let Some(cand) = group1(&DIRECT_PAYEE_RE, clean).map(|g| clean_merchant(&g))
+        && let Some(cand) = direct_payee_merchant(clean).map(|g| clean_merchant(&g))
         && cand != "Unknown"
     {
         merchant = Some(cand);
@@ -620,7 +782,7 @@ pub fn parse_upi_notification(text: &str) -> Option<ParsedPayment> {
 
     let mut used_fallback_merchant = false;
     if merchant.as_deref().is_none_or(|m: &str| m == "Unknown")
-        && let Some(cand) = group1(&FALLBACK_MERCHANT_RE, clean).map(|g| clean_merchant(&g))
+        && let Some(cand) = fallback_merchant(clean).map(|g| clean_merchant(&g))
         && cand != "Unknown"
     {
         merchant = Some(cand);
@@ -637,7 +799,7 @@ pub fn parse_upi_notification(text: &str) -> Option<ParsedPayment> {
             }
         }
         if merchant.as_deref().is_none_or(|m: &str| m == "Unknown")
-            && let Some(sender) = group1(&INCOME_CREDITED_BY_RE, clean)
+            && let Some(sender) = income_credited_by_merchant(clean)
         {
             let cand = clean_merchant(&sender);
             if cand.to_lowercase() != "you" && cand.to_lowercase() != "i" {
@@ -661,9 +823,18 @@ pub fn parse_upi_notification(text: &str) -> Option<ParsedPayment> {
         merchant = "ATM Cash Withdrawal".to_string();
     }
 
-    // 4. UPI Ref / UTR extraction.
+    // 4. UPI Ref / UTR extraction. A real ref contains at least one digit;
+    // a bare channel word must not shadow a later ref, and junk words are
+    // never emitted as `upi_ref`. Labelled refs are 8–32 chars.
     if upi_ref.is_none() {
-        upi_ref = group1(&UPI_REF_RE, clean);
+        upi_ref = find_all(&UPI_REF_RE, clean).into_iter().find_map(|m| {
+            let caps = UPI_REF_RE.captures(m.as_str())?;
+            let value = caps.get(1)?.as_str();
+            value
+                .chars()
+                .any(|c| c.is_ascii_digit())
+                .then(|| value.to_string())
+        });
     }
     if upi_ref.is_none() && (has_spend || has_receive) {
         for m in find_all(&UPI_REF_BARE_RE, clean) {
