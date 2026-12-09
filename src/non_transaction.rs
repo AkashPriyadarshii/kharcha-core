@@ -39,6 +39,7 @@ fn compiled() -> &'static Regex {
             r#"is due|due date|due on|bill generated|bill due|overdue|payment reminder|reminder:|total due|min due|minimum due|"#,
             r#"bill of (?:rs|inr|₹)|bill amount of|pay before|pay your bill|outstanding bill|"#,
             r#"outstanding amount|payable amount|amount payable|minimum amount due|total amount due|"#,
+            r#"bill amount is|minimum payable|min payable|pay at least|payment of at least|"#,
             r#"statement for|statement generated|statement is generated|e-statement|"#,
             // 3. OTP & Security verification codes
             r#"otp[0-9]*\b|motp\b|totp\b|one[- \t\n\x0B\f\r]+time[- \t\n\x0B\f\r]+(?:password|passcode)|passcode|verification code|verification pin|security code|secret code|secret pin|2fa code|confirmation code|transaction password|do not share|never share|"#,
@@ -47,7 +48,7 @@ fn compiled() -> &'static Regex {
             r#"pre-approved|pre approved|loan offer|apply for loan|instant loan|personal loan of|personal loan|"#,
             r#"eligible for .*?(?:loan|credit)|loan sanctioned|approved loan|get a loan|quick cash|instant cash|"#,
             r#"zero paperwork|instant disbursal|"#,
-            r#"convert (?:your )?(?:recent )?spend|convert to emi|into (?:easy )?emis|into [0-9]+ (?:easy )?emis|"#,
+            r#"convert (?:your )?(?:recent )?(?:spend|purchase|bill)|convert to emi|into (?:easy )?emis?|into [0-9]+ (?:easy )?emis|"#,
             r#"credit limit of|limit (?:has been )?increased|limit enhancement|credit limit upgrade|increased to (?:rs|inr|₹)|"#,
             r#"win up to|stand a chance to win|congratulations you won|congratulations!|congratulations\b|"#,
             r#"claim (?:your )?(?:reward|cashback|bonus|gift|prize)|claim now|"#,
@@ -56,6 +57,11 @@ fn compiled() -> &'static Regex {
             r#"cashback waiting for you|cashback offer|special offer|"#,
             r#"refer and earn|refer & earn|invite and earn|invite & earn|refer a friend|"#,
             r#"voucher of (?:rs|inr|₹)|"#,
+            r#"voucher (?:has been |have been |is )?(?:delivered|issued)|reward voucher (?:delivered|issued)|"#,
+            // ASBA/IPO: funds earmarked/blocked, not debited (Slice E).
+            r#"asba|blocked towards|funds? (?:is |are )?blocked|ipo application|"#,
+            // Balance-only enquiries: no transaction verb, never a booking.
+            r#"balance enquiry|balance inquiry|"#,
             // Premortem: "received Rs 100 cashback voucher" promos carry receive
             // verbs but move no money. Plain "voucher" is NOT enough to void a
             // message (audit #6): "Paid ₹200 to Swiggy using voucher" and "INR
@@ -76,6 +82,11 @@ fn compiled() -> &'static Regex {
             r#"pre-debit|pre debit|predebit|pre-transaction notification|"#,
             r#"\bpending\b|\binitiated\b|in progress|processing payment|\bprocessing\b|scheduled for|scheduled on|scheduled to be (?:debited|deducted|charged)|due to be (?:debited|deducted|charged)|"#,
             r#"will be debited|will be deducted|will be charged|will be credited|"#,
+            // Beneficiary delivery reports + future mandate instructions (Slice E):
+            // the send-side credit is already booked; a registered mandate /
+            // first future debit has moved no money yet.
+            r#"credited to (?:the )?beneficiary|beneficiary (?:account|name)|"#,
+            r#"auto-debit instruction|instruction registered|first debit on|e-mandate (?:set|registered|created)|mandate (?:set up|registered)|"#,
             // 6. Failed, Declined, Blocked & Attempted transactions
             r#"attempted (?:txn|transaction)|blocked by bank|was blocked|blocked due to|"#,
             r#"failed|declined|unsuccessful|cancelled|canceled|could not be processed|timed out|aborted|rejected|"#,

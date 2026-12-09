@@ -155,7 +155,10 @@ static_re!(
 );
 static_re!(
     BALANCE_PREFIX_RE,
-    r"\b(?:bal|balance|avl[ \t\n\x0B\f\r]*(?:bal|balance|lmt|limit)|available[ \t\n\x0B\f\r]*(?:bal|balance|limit)|avail[ \t\n\x0B\f\r]*lmt|clr[ \t\n\x0B\f\r]*bal|net[ \t\n\x0B\f\r]*bal|limit|credit[ \t\n\x0B\f\r]*limit)[ \t\n\x0B\f\r:=-]*$"
+    // Slice E: filler words after the keyword ("limit is …", "Balance
+    // available …") still mark the following figure as limit/balance, never
+    // the transaction amount. Real footers ("Avl Lmt: …") are unaffected.
+    r"\b(?:bal|balance|avl[ \t\n\x0B\f\r]*(?:bal|balance|lmt|limit)|available[ \t\n\x0B\f\r]*(?:credit[ \t\n\x0B\f\r]*limit|bal|balance|limit)|avail[ \t\n\x0B\f\r]*lmt|clr[ \t\n\x0B\f\r]*bal|net[ \t\n\x0B\f\r]*bal|limit|credit[ \t\n\x0B\f\r]*limit)(?:[ \t\n\x0B\f\r]+(?:is|was|remaining|available))?[ \t\n\x0B\f\r:=-]*$"
 );
 static_re!(
     ACCOUNT_PREFIX_RE,
@@ -163,7 +166,7 @@ static_re!(
 );
 static_re!(
     BAL_RE,
-    r"(?:bal|balance|avl[ \t\n\x0B\f\r]*(?:bal|balance|lmt|limit)|available[ \t\n\x0B\f\r]*(?:bal|balance|limit)|curr[ \t\n\x0B\f\r]*bal|ledger[ \t\n\x0B\f\r]*bal|closing[ \t\n\x0B\f\r]*bal|eff[ \t\n\x0B\f\r]*avl[ \t\n\x0B\f\r]*bal|clr[ \t\n\x0B\f\r]*bal|avail[ \t\n\x0B\f\r]*lmt|avl[ \t\n\x0B\f\r]*limit|outstanding|total[ \t\n\x0B\f\r]*bal|lite[ \t\n\x0B\f\r]*bal|remaining[ \t\n\x0B\f\r]+(?:upi[ \t\n\x0B\f\r]+lite[ \t\n\x0B\f\r]+)?bal(?:ance)?|avl[ \t\n\x0B\f\r]*credit[ \t\n\x0B\f\r]*line)[^0-9]*?(?:₹|Rs\.?|INR)?[ \t\n\x0B\f\r]*([0-9,]+(?:\.[0-9]{1,2})?)"
+    r"(?:bal|balance|balance[ \t\n\x0B\f\r]*available|avl[ \t\n\x0B\f\r]*(?:bal|balance|lmt|limit)|available[ \t\n\x0B\f\r]*(?:credit[ \t\n\x0B\f\r]*limit|bal|balance|limit)|curr[ \t\n\x0B\f\r]*bal|ledger[ \t\n\x0B\f\r]*bal|closing[ \t\n\x0B\f\r]*bal|eff[ \t\n\x0B\f\r]*avl[ \t\n\x0B\f\r]*bal|clr[ \t\n\x0B\f\r]*bal|avail[ \t\n\x0B\f\r]*lmt|avl[ \t\n\x0B\f\r]*limit|outstanding|total[ \t\n\x0B\f\r]*bal|lite[ \t\n\x0B\f\r]*bal|remaining[ \t\n\x0B\f\r]+(?:upi[ \t\n\x0B\f\r]+lite[ \t\n\x0B\f\r]+)?bal(?:ance)?|avl[ \t\n\x0B\f\r]*credit[ \t\n\x0B\f\r]*line)[^0-9]*?(?:₹|Rs\.?|INR)?[ \t\n\x0B\f\r]*([0-9,]+(?:\.[0-9]{1,2})?)"
 );
 static_re!(
     UPI_CIRCLE_RE,

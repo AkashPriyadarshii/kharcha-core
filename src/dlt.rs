@@ -30,7 +30,7 @@ pub fn is_promotional_sender(sender: &str) -> bool {
     bytes[len - 1].eq_ignore_ascii_case(&b'P')
 }
 
-/// Verified Indian & global bank/UPI DLT sender codes (grounded in `pennywiseai-tracker`).
+/// Verified Indian & global bank/UPI DLT sender codes.
 const KNOWN_BANK_CODES: &[&str] = &[
     // Indian banks & payment banks
     "AIRBNK",
