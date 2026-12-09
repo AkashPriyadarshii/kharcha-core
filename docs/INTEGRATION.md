@@ -90,6 +90,20 @@ System.loadLibrary("kharcha_core")
 Bump = re-download at the new tag. The kharcha shell wraps this in
 `scripts/sync-core.sh <tag>` (curl pair + stamp version into BuildConfig).
 
+## Local reproducible Android build & `kharcha-rn` consumption
+
+`kharcha-rn` consumes `kharcha-core` via its local Expo module (`modules/kharcha-engine`):
+- Native libraries: `modules/kharcha-engine/android/src/main/jniLibs/{arm64-v8a,x86_64}/libkharcha_core.so`
+- Kotlin UniFFI bindings: `modules/kharcha-engine/android/src/main/java/uniffi/kharcha_core/kharcha_core.kt`
+
+To reproduce the exact release `.so` binaries locally on Windows (requires `cargo-ndk`, `NDK_HOME`/`ANDROID_NDK_HOME`, and `aarch64-linux-android` + `x86_64-linux-android` targets):
+
+```powershell
+.\build-android.ps1
+```
+
+Pass `-SyncToKharchaRn ..\kharcha-rn\modules\kharcha-engine` to copy the rebuilt `.so` pair and `bindings/kotlin/uniffi/kharcha_core/kharcha_core.kt` into `kharcha-rn`.
+
 ## Regenerating bindings
 
 After any `ffi.rs` / record change:

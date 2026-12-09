@@ -183,6 +183,18 @@ mod tests {
         assert_eq!(parse_amount(Some("2.345".into())), Some(235));
         assert!(is_spam("OTP is 123456. Do not share with anyone.".into()));
         assert!(!is_spam("₹450 paid to Swiggy".into()));
+        for otp_sms in [
+            "OTP for Rs 4,999 at Amazon is 123456",
+            "Your One-Time Password for txn of Rs 4,999 at Amazon is 123456.",
+            "123456 is your one-time passcode for payment of Rs 2,500 at Flipkart.",
+            "OTP123456 is for your purchase of Rs 999 at Myntra.",
+            "Your code is 482910 for payment of Rs 1,299 at Swiggy.",
+        ] {
+            assert!(
+                parse_capture(otp_sms.into(), "AD-HDFCBK-T".into(), 1).is_none(),
+                "OTP leaked through parse_capture: {otp_sms}"
+            );
+        }
         let rules = vec![Rule::new("swiggy", "builtin", 1)];
         assert_eq!(
             categorize_merchant("Swiggy dinner".into(), rules.clone())

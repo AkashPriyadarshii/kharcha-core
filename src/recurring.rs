@@ -66,10 +66,10 @@ pub fn detect_recurring(txns: &[RecurringInput]) -> Vec<RecurringSubscription> {
         timestamps.sort_unstable();
         let intervals: Vec<i64> = timestamps
             .windows(2)
-            .map(|w| (w[1] - w[0]) / DAY_MS)
+            .map(|w| w[1].saturating_sub(w[0]) / DAY_MS)
             .collect();
-        let sum_days: i64 = intervals.iter().sum();
-        let avg_days = sum_days / (intervals.len() as i64);
+        let sum_days: i128 = intervals.iter().map(|&d| i128::from(d)).sum();
+        let avg_days = i64::try_from(sum_days / (intervals.len() as i128)).unwrap_or(i64::MAX);
 
         if let Some((cadence, step_ms)) = classify_cadence(avg_days) {
             let last_ts = *timestamps.last().unwrap();
@@ -136,5 +136,22 @@ mod tests {
         assert_eq!(subs[1].merchant, "Swiggy One");
         assert_eq!(subs[1].cadence, Cadence::Weekly);
         assert_eq!(subs[1].occurrences, 2);
+    }
+
+    #[test]
+    fn hostile_timestamps_cant_panic() {
+        let txns = vec![
+            RecurringInput {
+                merchant: "Test".into(),
+                amount_paise: 1000,
+                timestamp_ms: i64::MIN,
+            },
+            RecurringInput {
+                merchant: "Test".into(),
+                amount_paise: 1000,
+                timestamp_ms: i64::MAX,
+            },
+        ];
+        assert!(detect_recurring(&txns).is_empty());
     }
 }
