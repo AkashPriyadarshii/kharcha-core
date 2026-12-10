@@ -548,6 +548,24 @@ fn refund_is_income() {
 }
 
 #[test]
+fn card_bill_due_date_respects_clause_separators() {
+    for (tail, expected) in [
+        ("August 25, 2026, pay online.", Some(1_787_616_000_000)),
+        ("Aug 25th, 26; pay online.", Some(1_787_616_000_000)),
+        ("pending, Aug 25, 2026.", None),
+        ("Ref 1, 26 Aug 2026.", None),
+        ("x-Aug 25, 26 1/2/26.", None),
+        ("Aug 32, 26, 1/9/26.", None),
+        ("pending; Aug 25, 2026.", None),
+        ("pending. Aug 25, 2026.", None),
+    ] {
+        let body = format!("Your credit card total due Rs 1,000. Due date: {tail}");
+        let outcome = kharcha_core::parse_outcome(&body, "AD-MERIDNB-T", 1_700_000_000_000);
+        assert_eq!(outcome.card_bill.unwrap().due_ms, expected, "{body}");
+    }
+}
+
+#[test]
 fn spam_rejections() {
     for s in [
         "Ur recharge is ending or will end plz recharge with 196rs",
@@ -556,6 +574,7 @@ fn spam_rejections() {
         "Your Vi pack validity ending today. Plz recharge with 299 immediately.",
         "Reminder: Electricity bill of Rs 1,450 is due on 30-Aug. Pay now to avoid disconnection.",
         "Your Credit Card bill of INR 12,500.00 is generated. Due date: 15-SEP-26.",
+        "Your credit card payment due 25-Aug-2026 Rs 1,000.",
         "Payment reminder: Rs 599 is due for your broadband account.",
         "OTP for transaction of INR 450.00 at Zomato is 928301. Do not share OTP with anyone.",
         "Your verification code for payment of Rs 1,000 is 445566.",

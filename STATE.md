@@ -6,7 +6,7 @@
 
 <!-- coderabbit-ai-generated:v1 -->
 
-<!-- coderabbit-ai-generated-section:v1:70d6f062cbbc239879a4119eb54dcca155ef8ca9b7fc5178350450fb7dae4f64 -->
+<!-- coderabbit-ai-generated-section:v1:aec9ab16b2fbf9b6551ecbaeadafbf88f9baf92eacb8844b50108c3c3de80bbd -->
 
 ## Current status
 
@@ -17,13 +17,15 @@
 - Card bill amount labels reject bare numeric dates while still accepting anchored bare amounts.
 - Evidence snippets are suppressed when secret context appears in either the original body or the normalized text.
 
+- Card bill due dates retain commas inside month-first dates such as August 25, 2026. Other clause separators still stop date extraction.
+
 <!-- /coderabbit-ai-generated:v1 -->
 
 <!-- coderabbit-ai-generated:v1 -->
 
-<!-- coderabbit-ai-generated-section:v1:ef3d06ee5adf8e58a1483e7da861ef81fa853c79ccfe402d01ee7325a082c4bd -->
+<!-- coderabbit-ai-generated-section:v1:f12424c354d888aca25666aed5f781fa1f137ebeede0cc1a6606ee9251ddbc87 -->
 
-Bill headers can accompany a settled charge. Future payment wording such as “will be charged” still prevents booking.
+Bill headers can accompany a settled charge. Future payment wording such as “will be charged” still prevents booking. Standalone card bill notices with labels such as “payment due” or “minimum payable” reach bill extraction without booking a debit.
 
 First debit notices are classified as upcoming and do not produce a payment.
 
