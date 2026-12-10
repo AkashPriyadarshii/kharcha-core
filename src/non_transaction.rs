@@ -17,7 +17,7 @@ use regex::Regex;
 /// Case-insensitive prefix; single place to change.
 pub(crate) const ASCII_CI: &str = "(?i:";
 
-fn compiled() -> &'static Regex {
+fn non_bill_pattern() -> &'static Regex {
     static RE: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(concat!(
             "(?i:",
@@ -34,12 +34,6 @@ fn compiled() -> &'static Regex {
             r#"on (?:your )?(?:jio|airtel|vi|vodafone|idea|bsnl) (?:number|mobile)|"#,
             r#"(?:jio|airtel|vi|bsnl) prepaid|"#,
             r#"benefits:[ \t\n\x0B\f\r]*[0-9]|"#,
-            // 2. Bill due / Payment due reminders / Statements
-            r#"is due|due date|due on|bill generated|bill due|overdue|payment reminder|reminder:|total due|min due|minimum due|"#,
-            r#"bill of (?:rs|inr|₹)|bill amount of|pay before|pay your bill|outstanding bill|"#,
-            r#"outstanding amount|payable amount|amount payable|minimum amount due|total amount due|"#,
-            r#"bill amount is|minimum payable|min payable|pay at least|payment of at least|"#,
-            r#"statement for|statement generated|statement is generated|e-statement|"#,
             // 3. OTP & Security verification codes
             r#"otp[0-9]*\b|motp\b|totp\b|one[- \t\n\x0B\f\r]+time[- \t\n\x0B\f\r]+(?:password|passcode)|passcode|verification code|verification pin|security code|secret code|secret pin|2fa code|confirmation code|transaction password|do not share|never share|"#,
             r#"is your code|your code is|auth code|use code [0-9]|pin for txn|"#,
@@ -100,6 +94,22 @@ fn compiled() -> &'static Regex {
     &RE
 }
 
+fn bill_reminder_pattern() -> &'static Regex {
+    static RE: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(concat!(
+            r"(?i:\b(?:",
+            r"is due|due date|due on|bill generated|bill due|overdue|payment reminder|reminder:|total due|min due|minimum due|",
+            r"bill of (?:rs|inr|₹)|bill amount of|pay before|pay your bill|outstanding bill|",
+            r"outstanding amount|payable amount|amount payable|minimum amount due|total amount due|",
+            r"bill amount is|minimum payable|min payable|pay at least|payment of at least|",
+            r"statement for|statement generated|statement is generated|e-statement",
+            r")\b)",
+        ))
+        .expect("static bill reminder pattern")
+    });
+    &RE
+}
+
 fn word_tokens(text: &str) -> Vec<&str> {
     // Keep straight and curly (U+2019) apostrophes inside tokens so
     // "couldn't"/"couldn’t" stay one token for negation checks.
@@ -143,15 +153,30 @@ fn has_hold_state(text: &str) -> bool {
 }
 
 fn has_settled_verb(text: &str) -> bool {
-    ["debited", "spent", "charged"]
+    if ["debited", "spent", "charged"]
         .iter()
         .any(|verb| has_unnegated_word(text, verb))
+    {
+        return true;
+    }
+    // A hold may accompany a completed payment, but "will be paid" and
+    // "not yet paid" are not evidence of settlement.
+    let tokens = word_tokens(text);
+    tokens.iter().enumerate().any(|(i, tok)| {
+        *tok == "paid"
+            && !tokens[..i].iter().rev().take(3).any(|prior| {
+                token_is_negation(prior)
+                    || token_is_prospective_marker(prior)
+                    || matches!(
+                        *prior,
+                        "if" | "may" | "might" | "must" | "should" | "could" | "would"
+                    )
+            })
+    })
 }
 
 fn token_is_prospective_marker(tok: &str) -> bool {
-    // "shall/will/expected be credited" is prospective, not a completed
-    // credit; the 3-token window in `has_completed_refund_credit` keeps a
-    // genuine completed credit elsewhere in the text bookable.
+    // "Shall/will/expected be credited (or paid)" describes future money movement.
     matches!(tok, "be" | "being" | "shall" | "will" | "expected")
 }
 
@@ -269,7 +294,7 @@ fn spend_alert_with_bill_header(text: &str) -> bool {
     // verb + merchant anchor below wins and the parser books the spend
     // figure (bill figures are balance-prefixed there). Bill-only notices
     // have no settled spend, so they still reject via `is_bill_notice_only`
-    // / the compiled pattern — the never-book corpus is unaffected.
+    // / the bill reminder pattern.
     let has_bill_header = [
         "outstanding amount",
         "outstanding",
@@ -381,13 +406,12 @@ pub fn is_non_transaction(text: &str) -> bool {
     if is_prospective_refund(&lc) {
         return true;
     }
-    if spend_alert_with_bill_header(&lc) {
-        return false;
-    }
-    if is_bill_notice_only(&lc) {
+    // Future-payment wording and other non-bill signals still veto a spend.
+    if non_bill_pattern().is_match(t) {
         return true;
     }
-    compiled().is_match(t)
+    !spend_alert_with_bill_header(&lc)
+        && (is_bill_notice_only(&lc) || bill_reminder_pattern().is_match(t))
 }
 
 #[cfg(test)]

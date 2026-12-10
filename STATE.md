@@ -4,7 +4,23 @@
 >
 > PUBLIC: https://github.com/AkashPriyadarshii/kharcha-core (MIT, `main`).
 
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:a882faea23b2971f218c1e7e4d44d542b3a2f089f1677e9147f64e12d6d4c35e -->
+
 ## Current status
+
+- Hold handling recognises completed paid clauses in authorisation alerts. Prospective or negated paid wording still leaves the hold in place.
+
+<!-- /coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:0d3e6138a45d5cebf2a61d42e73a0c6794e2d1a08e57f6ae303823dcc4d6eb16 -->
+
+Bill headers can accompany a settled charge. Future payment wording such as “will be charged” still prevents booking.
+
+<!-- /coderabbit-ai-generated:v1 -->
 
 **v0.2.0 crate (Cargo.toml), latest git tag `v0.2.0` (`af2e27e`, verified local `git tag -l` + remote `git ls-remote --tags origin`).** `edition = "2024"`, `[profile.release]` tuned for mobile UniFFI (`opt-level = "z"`, `lto = true`, `codegen-units = 1`, `strip = true`, `overflow-checks = true`). Direct deps: `regex` 1, `uniffi` 0.33.0 (Kotlin/Swift bridge); `proptest` 1.12 dev-only. `overflow-checks = true` is set in `[profile.release]` (K4 partial). Measured `cargo test` (2026-12-10, local, re-measured in docs refresh): **253 passed, 0 failed** (36+0+11+18+22+50+9+16+44+6+29+12+0 across test binaries; +18 is wave-3 `tests/k2_1c_bypasses.rs`, +22 is `tests/k2_1d_bypasses.rs`). FFI exports: **18** (`#[uniffi::export]` in `src/ffi.rs`). Clippy/fmt clean at last verification.
 
@@ -14,6 +30,14 @@ New in v0.2.0 (landed earlier):
 - `src/recurring.rs`: Weekly/Monthly/Yearly subscription cadence detector
 - `src/non_transaction.rs`: NPCI 24h-prior UPI AutoPay Pre-Debit Notification (PDN) & mandate lifecycle guard
 
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:aa944a6ddd3c5af22750e86b596ed55e3bd1a6f401099b6f0cada8a6d2a01c7e -->
+
+Working-tree update: parity corpus covers own-account transfer classification, direction, notes, and mask boundaries.
+
+<!-- /coderabbit-ai-generated:v1 -->
+
 Recent landed work (local, measured):
 - **K1 regex migration (complete):** `fancy-regex` removed; `regex = "1"` (lock 1.13.2). Lookaround rewrites in parser keep corpus behavior; `tests/timing_probes.rs` added.
 - **K2-1 money-truth:** exact paise/money-truth hardening in parser/engine paths (landed in working history).
@@ -22,14 +46,16 @@ Recent landed work (local, measured):
 - **K2-1b money-truth bypass fixes (landed, `ad62643`):** G8 could-not-debited forms, G9 prospective refunds, MED outstanding-spend.
 - **K2-1c bypass fixes (landed, wave 3):** challenger-2 variants — EMI-bounce curly/broadened negated-debit forms, prospective-refund shall/expected-shortly, failed-debit charge booking, bill-header spend markers; 18 new tests (`tests/k2_1c_bypasses.rs`), cargo suite then 231 (historical at wave 3; superseded by k2-1d below).
 - **K2-1d bypass fixes (landed):** bill-amount prefix HIGH wrong-amount fix, MED-1 penalty/fee gate, residual bill-header spend, pre-anchor fallback + documented synthetic-only residuals; challenger R3 PASS 38 probes; 22 new tests (`tests/k2_1d_bypasses.rs`), cargo suite now 253.
-- **K4 CI remainder (landed, `ad62643`):** unconditional cargo test/clippy/fmt/audit CI, 16 KB ELF gate, hash-sync gate, NDK r28 pin.
+- **K4 CI remainder (landed, `ad62643`):** unconditional cargo test/clippy/fmt/audit CI, 16 KB ELF gate, hash-sync gate, NDK r28 pin. Release workflow requests r28b.
 - **cargo-fuzz scaffold (landed, `d5895c1`):** standalone `fuzz/` crate (`parse_capture` target + seed corpus) + Linux nightly CI. Compiles and runs locally under WSL Ubuntu: cargo-fuzz regression PASS (nightly 1.102, clang 21, cargo-fuzz 0.13.2, `CARGO_BUILD_JOBS=2`, corpus replay exit 0, cov 8692; `.wslconfig` 2 GB/2 CPU/1 GB swap written, applies on next restart); GitHub `ubuntu-latest` nightly job still unverified until owner-approved push; not part of the local 253-test count.
 
 <!-- coderabbit-ai-generated:v1 -->
 
-<!-- coderabbit-ai-generated-section:v1:1699473f9ae7e7fe936f7b9738f8a8834aa8cb9ecbcb29fca1491aed44660ba4 -->
+<!-- coderabbit-ai-generated-section:v1:4bbe6f946da0ba9d3ab62581dfe591cfbf60879b18576c3803367d09b7830625 -->
 
 Working tree: the failed EMI exception requires a completed debit in the fee clause. Future fee notices remain unbooked.
+
+Working tree: directional own-account transfer notes require explicit, unambiguous source and destination account references.
 
 Own-account transfer detection now checks ownership at the masked destination account or requires explicit self transfer wording.
 
