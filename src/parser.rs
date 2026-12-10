@@ -1353,8 +1353,8 @@ static_re!(
     GENERIC_NAME_RE,
     // Audit + UPI-Number research: all-digit names are rejected EXCEPT 8–10
     // digits (UPI Number / mobile payee — the most common P2P format). Shorter
-    // is a fragment, longer is an account/ref.
-    r"^(?:your|your a/c|your account|account|bank|upi|self|vpa|cashback|(?:[0-9]{1,7}|[0-9]{11,})|rs\.?.*|inr.*)$"
+    // is a fragment, longer is an account/ref. Filter salutations and CTA fragments.
+    r"^(?:your|your a/c|your account|account|bank|upi|self|vpa|cashback|mrs\.?|mr\.?|ms\.?|dr\.?|dear|download(?:[ \t\n\x0B\f\r]+the)?|click(?:[ \t\n\x0B\f\r]+here)?|here|payment[ \t\n\x0B\f\r]+receipt|(?:[0-9]{1,7}|[0-9]{11,})|rs\.?.*|inr.*)$"
 );
 static_re!(
     CREDIT_TO_YOU_RE,
@@ -2027,7 +2027,14 @@ pub(crate) fn parse_upi_notification_detailed(text: &str) -> Option<(ParsedPayme
 
     // Disambiguation: "debited" / "paid to" / "spent" takes priority over
     // cashback/refund mentions unless explicitly incoming.
-    let is_income = has_receive
+    let is_biller_receipt = (lower.contains("payment receipt")
+        || (lower.contains("receipt") && (lower.contains("bill") || lower.contains("download"))))
+        && !is_match(&CREDITED_TO_ACCT_RE, clean)
+        && !lower.contains("credited with")
+        && !lower.contains("refund")
+        && !lower.contains("cashback");
+    let is_income = !is_biller_receipt
+        && has_receive
         && (!has_spend
             || lower.contains("paid you")
             || lower.contains("sent you")

@@ -49,6 +49,8 @@ pub enum CaptureDecision {
 
 /// ±5 min cross-channel window, millis. Matches the Kotlin background window.
 pub const WINDOW_MS: i64 = 5 * 60 * 1000;
+/// ±30 min cross-channel window (millis) for PSP-ref (`T...`/`CIC...`) vs 12-digit UTR pairs.
+pub const CROSS_CHANNEL_WINDOW_MS: i64 = 30 * 60 * 1000;
 /// Max clock drift inside the window to still count as duplicate, seconds.
 /// Compared in TRUNCATED seconds to mirror Dart `.inSeconds.abs() <= 300`
 /// (audit: millis `<= 300_000` diverges on the 300.001–300.999 s sliver).
@@ -56,6 +58,25 @@ pub const DRIFT_SECS: i64 = 300;
 
 fn valid_ref(r: Option<&str>) -> Option<&str> {
     r.map(str::trim).filter(|s| !s.is_empty())
+}
+
+fn is_numeric_utr(r: &str) -> bool {
+    r.len() == 12 && r.bytes().all(|b| b.is_ascii_digit())
+}
+
+fn is_non_utr_psp_ref(r: &str) -> bool {
+    !is_numeric_utr(r)
+        && (r.starts_with('T') || r.starts_with('t') || r.to_ascii_uppercase().starts_with("CIC"))
+}
+
+fn is_psp_vs_utr_pair(a: Option<&str>, b: Option<&str>) -> bool {
+    match (valid_ref(a), valid_ref(b)) {
+        (Some(x), Some(y)) => {
+            (is_numeric_utr(x) && is_non_utr_psp_ref(y))
+                || (is_numeric_utr(y) && is_non_utr_psp_ref(x))
+        }
+        _ => false,
+    }
 }
 
 /// Lowercased compare key. Refs are case-noisy across channels (`T2408…` vs
@@ -107,7 +128,20 @@ pub fn decide_capture(
         return CaptureDecision::Skip { backfill_ref };
     }
 
-    // 3. Cross-channel window: same amount + direction, ±5 min.
+    // 3. Cross-channel PSP-ref (`T...`/`CIC...`) vs 12-digit UTR within ±30 min:
+    // one payment reported by both a UPI app and a bank SMS with different ref formats.
+    if existing.iter().filter(|r| live(r)).any(|r| {
+        r.amount_paise == amount_paise
+            && r.is_income == is_income
+            && r.txn_ms.abs_diff(txn_ms) <= CROSS_CHANNEL_WINDOW_MS as u64
+            && is_psp_vs_utr_pair(cand, r.upi_ref.as_deref())
+    }) {
+        return CaptureDecision::Skip {
+            backfill_ref: false,
+        };
+    }
+
+    // 4. Cross-channel window: same amount + direction, ±5 min.
     // Audit: `abs_diff` — plain `-`/`.abs()` panics on i64::MIN from FFI.
     if let Some(dup) = existing.iter().filter(|r| live(r)).find(|r| {
         r.amount_paise == amount_paise
@@ -286,6 +320,52 @@ mod tests {
         del[0].is_deleted = true;
         assert_eq!(
             decide_capture(None, 45000, false, 100_000 + 3_600_000, Some(99), &del),
+            CaptureDecision::Insert
+        );
+    }
+
+    #[test]
+    fn psp_ref_and_utr_dedupe_within_cross_channel_window() {
+        let ex = vec![row(Some("T2408123456"), 93151, false, 1_000_000)];
+        // 20 minutes later, bank SMS arrives with a 12-digit UTR → skip.
+        assert_eq!(
+            decide_capture(
+                Some("423112345678"),
+                93151,
+                false,
+                1_000_000 + 20 * 60 * 1000,
+                Some(42),
+                &ex
+            ),
+            CaptureDecision::Skip {
+                backfill_ref: false
+            }
+        );
+        // Reverse order (CIC... vs 12-digit UTR) within ±30 min → skip.
+        let ex_utr = vec![row(Some("423112345678"), 93151, false, 1_000_000)];
+        assert_eq!(
+            decide_capture(
+                Some("CIC987654321"),
+                93151,
+                false,
+                1_000_000 + 25 * 60 * 1000,
+                Some(77),
+                &ex_utr
+            ),
+            CaptureDecision::Skip {
+                backfill_ref: false
+            }
+        );
+        // Beyond ±30 min → insert.
+        assert_eq!(
+            decide_capture(
+                Some("423112345678"),
+                93151,
+                false,
+                1_000_000 + CROSS_CHANNEL_WINDOW_MS + 1,
+                Some(42),
+                &ex
+            ),
             CaptureDecision::Insert
         );
     }

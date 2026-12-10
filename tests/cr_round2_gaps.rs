@@ -215,3 +215,24 @@ fn trailing_inr_mismatch_in_adjacent_fee_label_is_rejected() {
     assert_eq!(p.amount_paise, 59_000);
     assert!(!p.is_income);
 }
+
+#[test]
+fn biller_payment_receipt_is_not_income() {
+    let p = parsed(
+        "Dear Customer, payment of Rs. 931.51 is received for Airtel 9876543210. Download the payment receipt: https://airtel.in/r",
+    );
+    assert_eq!(p.amount_paise, 93_151);
+    assert!(!p.is_income);
+}
+
+#[test]
+fn salutations_and_cta_fragments_filter_to_unknown_merchant() {
+    for sms in [
+        "Paid Rs 500 to Mrs. Ref 123456789012",
+        "Paid Rs 500 to Download the. Ref 123456789012",
+        "Paid Rs 500 to Click here. Ref 123456789012",
+    ] {
+        let p = parsed(sms);
+        assert_eq!(p.merchant, "Unknown", "{sms}");
+    }
+}
