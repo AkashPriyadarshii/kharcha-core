@@ -32,6 +32,14 @@ Contextual amount fallback skips bill figures using their original message offse
 
 <!-- /coderabbit-ai-generated:v1 -->
 
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:3b3d3abfb0da291b903bac1d24168f4a7acbaa873c05f18ef2ae9ebcbc6224de -->
+
+Release workflow change in this checkout: release notes are selected by tag, with a missing section stopping publication before branch tagging.
+
+<!-- /coderabbit-ai-generated:v1 -->
+
 New in v0.2.0 (landed earlier):
 - `src/dlt.rs`: Layer 0 TRAI DLT gate (`-P` promotional dropped; `-T`, `-S`, `-G` allowed) + `is_known_bank_sender`
 - `src/rules.rs`: priority-ordered smart rules engine (`Contains`, `StartsWith`, `Exact`)
