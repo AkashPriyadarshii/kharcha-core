@@ -289,6 +289,10 @@ static_re!(
     r"\b([0-9]{1,2})[-/]([0-9]{1,2})[-/]([0-9]{4}|[0-9]{2})\b"
 );
 static_re!(
+    CARD_BILL_BARE_DATE_RE,
+    r"\A[0-9]{1,2}[-/][0-9]{1,2}[-/](?:[0-9]{4}|[0-9]{2})\b"
+);
+static_re!(
     CARD_BILL_DATE_TEXT_RE,
     r"\b([0-9]{1,2})(?:st|nd|rd|th)?[ \t\-]+([A-Za-z]{3,9})[ \t\-]+([0-9]{4}|[0-9]{2})\b"
 );
@@ -458,7 +462,10 @@ fn amount_candidate(
     if text[end..].starts_with(|c: char| c.is_alphabetic()) {
         return None;
     }
-    if bare && bare_follow_is_month(&text[end..]) {
+    if bare
+        && (bare_follow_is_month(&text[end..])
+            || CARD_BILL_BARE_DATE_RE.is_match(&text[digits.start()..]))
+    {
         return None;
     }
     parse_amount_paise(Some(&digits.as_str().replace(',', "")))

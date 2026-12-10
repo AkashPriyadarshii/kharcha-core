@@ -6,11 +6,13 @@
 
 <!-- coderabbit-ai-generated:v1 -->
 
-<!-- coderabbit-ai-generated-section:v1:a882faea23b2971f218c1e7e4d44d542b3a2f089f1677e9147f64e12d6d4c35e -->
+<!-- coderabbit-ai-generated-section:v1:f522aa77a5e009950ee0f3db2336de3af05c8c4370926eb035c19bd72e8857e4 -->
 
 ## Current status
 
 - Hold handling recognises completed paid clauses in authorisation alerts. Prospective or negated paid wording still leaves the hold in place.
+
+- Card bill amount labels reject bare numeric dates while still accepting anchored bare amounts.
 
 <!-- /coderabbit-ai-generated:v1 -->
 

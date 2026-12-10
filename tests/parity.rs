@@ -1111,3 +1111,24 @@ fn transfer_requires_destination_ownership() {
     assert_eq!(p.payment_method.as_deref(), Some("TRANSFER"));
     assert_eq!(p.note.as_deref(), Some("from 1111 to 2222"));
 }
+
+#[test]
+fn card_bill_dates_do_not_fill_anchored_amounts() {
+    for (token, expected) in [
+        ("25/08/2026", None),
+        ("25-08-26", None),
+        ("25 Aug 2026", None),
+        ("4500", Some(450_000)),
+        ("4500/-", Some(450_000)),
+    ] {
+        let body = format!(
+            "Your credit card total due: {token}. Minimum due: {token}. Due date: 25/08/2026."
+        );
+        let outcome = kharcha_core::parse_outcome(&body, "AD-MERIDNB-T", 1_700_000_000_000);
+        assert_eq!(outcome.kind, "card_bill", "{body}");
+        let bill = outcome.card_bill.expect("card bill");
+        assert_eq!(bill.total_due_paise, expected, "{token}");
+        assert_eq!(bill.min_due_paise, expected, "{token}");
+        assert_eq!(bill.due_ms, Some(1_787_616_000_000), "{token}");
+    }
+}
