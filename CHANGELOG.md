@@ -8,11 +8,13 @@ the build when `Cargo.toml` version and tag disagree.
 - **K1 regex migration (complete):** replaced `fancy-regex` with `regex = "1"` (lock 1.13.2). Rewrote lookaround-dependent parser patterns to linear-time `regex` equivalents while preserving corpus behavior; added `tests/timing_probes.rs` adversarial probes. No FFI shape change.
 - **K2-1 money-truth (landed):** tightened money/amount parsing and truthfulness paths (exact paise handling) with regression coverage.
 - **K2-1b bypass fixes (landed):** G8 could-not-debited forms, G9 prospective refunds, MED outstanding-spend money-truth bypass fixes, with corpus/regression coverage.
+- **K2-1c bypass fixes (landed):** challenger-2 bypass variants fixed — EMI-bounce curly/broadened negated-debit forms, prospective-refund shall/expected-shortly, failed-debit charge booking, bill-header spend markers; 18 new tests (`tests/k2_1c_bypasses.rs`).
+- **K2-1d bypass fixes (landed):** bill-amount prefix HIGH wrong-amount fix, MED-1 penalty/fee gate, residual bill-header spend, pre-anchor fallback + documented synthetic-only residuals; challenger R3 PASS 38 probes; 22 new tests (`tests/k2_1d_bypasses.rs`).
 - **K2-trust (landed):** added `sender_trust_class` FFI export (`dlt` trust classification) so consumers can gate booking/ingest decisions using core trust semantics.
 - **K4 partial (landed):** added `proptest` property suite, enabled `[profile.release] overflow-checks = true`, removed dead `aho-corasick` dependency.
 - **K4 CI gates (landed):** unconditional cargo test/clippy/fmt/audit CI, 16 KB ELF gate, hash-sync gate, NDK r28 pin.
 - **cargo-fuzz scaffold (landed):** standalone `fuzz/` crate (`parse_capture` target + seed corpus) + Linux nightly CI; not compiled locally — first proof on ubuntu CI after owner-approved push.
-- Verification snapshot (2026-12-10, local): `cargo test` 213 passed, 0 failed; 18 `#[uniffi::export]` functions.
+- Verification snapshot (2026-12-10, local): `cargo test` 253 passed, 0 failed (incl. 22 K2-1d tests, 18 K2-1c tests); 18 `#[uniffi::export]` functions.
 
 ## v0.2.0 — 2026-12-05
 

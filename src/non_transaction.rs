@@ -101,13 +101,15 @@ fn compiled() -> &'static Regex {
 }
 
 fn word_tokens(text: &str) -> Vec<&str> {
-    text.split(|c: char| !c.is_ascii_alphanumeric() && c != '\'')
+    // Keep straight and curly (U+2019) apostrophes inside tokens so
+    // "couldn't"/"couldn’t" stay one token for negation checks.
+    text.split(|c: char| !c.is_ascii_alphanumeric() && c != '\'' && c != '’')
         .filter(|t| !t.is_empty())
         .collect()
 }
 
 fn token_is_negation(tok: &str) -> bool {
-    tok == "not" || tok == "no" || tok == "without" || tok.ends_with("n't")
+    tok == "not" || tok == "no" || tok == "without" || tok.ends_with("n't") || tok.ends_with("n’t")
 }
 
 fn has_unnegated_word(text: &str, word: &str) -> bool {
@@ -147,7 +149,10 @@ fn has_settled_verb(text: &str) -> bool {
 }
 
 fn token_is_prospective_marker(tok: &str) -> bool {
-    matches!(tok, "be" | "being")
+    // "shall/will/expected be credited" is prospective, not a completed
+    // credit; the 3-token window in `has_completed_refund_credit` keeps a
+    // genuine completed credit elsewhere in the text bookable.
+    matches!(tok, "be" | "being" | "shall" | "will" | "expected")
 }
 
 fn has_completed_refund_credit(text: &str) -> bool {
@@ -231,15 +236,31 @@ fn is_bill_notice_only(text: &str) -> bool {
 }
 
 fn spend_alert_with_bill_header(text: &str) -> bool {
+    // Tradeoff (MED-2): amount-payable / minimum-due / statement headers no
+    // longer veto a completed spend merely because they also carry strong
+    // reminder wording ("is due", "statement generated"). A settled spend
+    // verb + merchant anchor below wins and the parser books the spend
+    // figure (bill figures are balance-prefixed there). Bill-only notices
+    // have no settled spend, so they still reject via `is_bill_notice_only`
+    // / the compiled pattern — the never-book corpus is unaffected.
     let has_bill_header = [
         "outstanding amount",
         "outstanding",
         "total due",
         "amount due",
+        "amount payable",
+        "payable amount",
+        "minimum due",
+        "min due",
+        "bill amount",
+        "total bill amount",
+        "statement generated",
+        "statement for",
+        "e-statement",
     ]
     .iter()
     .any(|m| text.contains(m));
-    if !has_bill_header || has_strong_bill_reminder(text) {
+    if !has_bill_header {
         return false;
     }
     let has_settled = ["spent", "debited", "charged", "paid"]
@@ -260,9 +281,15 @@ fn is_prospective_refund(text: &str) -> bool {
         "will be credited",
         "will be deposited",
         "will be added",
+        "shall be credited",
+        "shall be reflected",
+        "shall be deposited",
+        "shall be added",
         "will hit",
         "will reach",
         "will show",
+        "expected shortly",
+        "expected soon",
         "expected in",
         "expected within",
         "expected to be credited",
@@ -309,6 +336,25 @@ pub fn is_non_transaction(text: &str) -> bool {
             || lc.contains("deducted")
             || lc.contains("charged"))
     {
+        return false;
+    }
+    // MED-1: a failed EMI debit that still booked its bounce charge is a
+    // real expense (the charge), not a failed transaction. Requires EMI +
+    // failed-debit wording + a currency amount + charge-like wording
+    // (charge/penalty/penal/fee, word-boundary tokens) + a settled
+    // debited/charged verb; a bare failed EMI still rejects below.
+    let tokens = word_tokens(&lc);
+    let is_emi_failed_charge = tokens.contains(&"emi")
+        && (lc.contains("failed to debit") || lc.contains("debit failed"))
+        && (tokens.contains(&"rs") || tokens.contains(&"inr") || lc.contains('₹'))
+        && tokens.iter().any(|t| {
+            matches!(
+                *t,
+                "charge" | "charges" | "penalty" | "penalties" | "penal" | "fee" | "fees"
+            )
+        })
+        && (has_unnegated_word(&lc, "debited") || has_unnegated_word(&lc, "charged"));
+    if is_emi_failed_charge {
         return false;
     }
     if has_hold_state(&lc) && !has_settled_verb(&lc) {

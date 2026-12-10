@@ -75,11 +75,11 @@ for devices, x86_64 for emulator) + the matching `kharcha_core.kt` — always
 as a pair, never mix versions across tags.
 
 `Cargo.toml` is currently `0.2.0`; the latest published tag in this history is
-`v0.1.2`. Until a new tag is cut, pin consumers to the latest real tag and do
-not claim a `v0.2.0` release artifact exists.
+`v0.2.0` (`af2e27e`, verified local `git tag -l` + remote
+`git ls-remote --tags origin`). Pin consumers to `v0.2.0`.
 
 ```bash
-TAG=v0.1.2
+TAG=v0.2.0
 curl -sSL -o kharcha_core-arm64-v8a.so https://github.com/AkashPriyadarshii/kharcha-core/releases/download/$TAG/kharcha_core-arm64-v8a.so
 curl -sSL -o kharcha_core.kt https://github.com/AkashPriyadarshii/kharcha-core/releases/download/$TAG/kharcha_core.kt
 ```
@@ -89,8 +89,17 @@ curl -sSL -o kharcha_core.kt https://github.com/AkashPriyadarshii/kharcha-core/r
 System.loadLibrary("kharcha_core")
 ```
 
-Bump = re-download at the new tag. The kharcha shell wraps this in
-`scripts/sync-core.sh <tag>` (curl pair + stamp version into BuildConfig).
+Bump = re-download at the new tag. The kharcha shell consumes the core
+from a local sibling build instead: in `kharcha-core`, build with
+`cargo ndk -t arm64-v8a -t x86_64 -o target\jniLibs build --release`,
+copy the `.so` pair (`target\jniLibs\{arm64-v8a,x86_64}\libkharcha_core.so`)
+into `kharcha` `modules/kharcha-engine/android/src/main/jniLibs/<abi>/`,
+copy the UniFFI Kotlin bindings
+(`bindings/kotlin/uniffi/kharcha_core/kharcha_core.kt`) into
+`modules/kharcha-engine/android/src/main/java/uniffi/kharcha_core/`, then
+verify with `python scripts/verify_so_sync.py --core-jni target\jniLibs --app-jni ..\kharcha\modules\kharcha-engine\android\src\main\jniLibs`
+and `python scripts/check_16kb_elf.py --dir ..\kharcha\modules\kharcha-engine\android\src\main\jniLibs`
+(both scripts live in `kharcha-core/scripts/`).
 
 ## Local reproducible Android build & `kharcha` consumption
 
