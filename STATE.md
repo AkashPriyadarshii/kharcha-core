@@ -6,13 +6,14 @@
 
 <!-- coderabbit-ai-generated:v1 -->
 
-<!-- coderabbit-ai-generated-section:v1:f522aa77a5e009950ee0f3db2336de3af05c8c4370926eb035c19bd72e8857e4 -->
+<!-- coderabbit-ai-generated-section:v1:ee60345bd98bb31875cc5b0ac357f120111216ae2e3c3fa149ec10b7dd0ac354 -->
 
 ## Current status
 
 - Hold handling recognises completed paid clauses in authorisation alerts. Prospective or negated paid wording still leaves the hold in place.
 
 - Card bill amount labels reject bare numeric dates while still accepting anchored bare amounts.
+- Evidence snippets are suppressed when secret context appears in either the original body or the normalized text.
 
 <!-- /coderabbit-ai-generated:v1 -->
 

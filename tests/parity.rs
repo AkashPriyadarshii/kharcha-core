@@ -112,6 +112,21 @@ fn gpay_debit() {
 }
 
 #[test]
+fn evidence_snippet_checks_secret_context_before_and_after_normalization() {
+    let sender = "AD-HDFCBK-T";
+    let timestamp = 1_700_000_000_000;
+    for context in ["CV\u{0000}V", "x\u{0000}CVV"] {
+        let body = format!("Paid Rs 200 to Swiggy using UPI. {context}. Ref 123456789012");
+        let payment = kharcha_core::parse(&body, sender, timestamp).expect("legacy booking");
+        let outcome = kharcha_core::parse_outcome(&body, sender, timestamp);
+
+        assert_eq!(outcome.payment, Some(payment));
+        assert_eq!(outcome.evidence_snippet, None, "{context:?}");
+        assert_eq!(outcome.info_reasons, ["secret_context"]);
+    }
+}
+
+#[test]
 fn authorised_payment_with_completed_paid_clause_is_an_expense() {
     for sms in [
         "Rs 500 authorised and paid to Fernkart. Ref 123456789012",

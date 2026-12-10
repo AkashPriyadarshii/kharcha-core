@@ -87,10 +87,11 @@ fn bare_with_info(
 /// Builds the §1c evidence snippet for a booked capture: single-line
 /// (whitespace runs collapsed to one space, controls stripped, trimmed),
 /// at most 120 Unicode scalars, no ellipsis. Any secret context drops it
-/// to `None` — never a partial scrub.
-fn evidence_snippet(text: &str) -> Option<String> {
+/// to `None` — never a partial scrub. The flag reports whether secret
+/// context was found in either the original or normalized text.
+fn evidence_snippet(text: &str) -> (Option<String>, bool) {
     if has_secret_context(text) {
-        return None;
+        return (None, true);
     }
     let collapsed: String = text
         .chars()
@@ -99,10 +100,12 @@ fn evidence_snippet(text: &str) -> Option<String> {
         .split_whitespace()
         .collect::<Vec<_>>()
         .join(" ");
-    if collapsed.is_empty() {
-        return None;
+    if has_secret_context(&collapsed) {
+        return (None, true);
     }
-    Some(collapsed.chars().take(MAX_SNIPPET_CHARS).collect())
+    let snippet =
+        (!collapsed.is_empty()).then(|| collapsed.chars().take(MAX_SNIPPET_CHARS).collect());
+    (snippet, false)
 }
 
 /// Classifies one capture. Order is load-bearing (memo §1b): oversize /
@@ -143,8 +146,8 @@ pub fn parse_outcome(sms_body: &str, sender: &str, timestamp_ms: i64) -> ParseOu
         if signals.emi_bounce_charge {
             info_reasons.push("bounce_charge_only".to_string());
         }
-        let snippet = evidence_snippet(sms_body);
-        if snippet.is_none() && has_secret_context(sms_body) {
+        let (snippet, secret_context) = evidence_snippet(sms_body);
+        if secret_context {
             info_reasons.push("secret_context".to_string());
         }
         return ParseOutcome {
