@@ -647,13 +647,19 @@ fn extract_due_ms(text: &str) -> Option<i64> {
                     .join(" ");
                 let normalized =
                     normalized.trim_start_matches(|c: char| c.is_whitespace() || ",;:".contains(c));
-                if normalized
+                if let Some(rest) = normalized
                     .strip_prefix("statement date")
-                    .is_some_and(|rest| {
-                        !rest.starts_with(|c: char| c.is_alphanumeric() || c == '_')
-                    })
+                    .filter(|rest| !rest.starts_with(|c: char| c.is_alphanumeric() || c == '_'))
                 {
-                    continue;
+                    // Narrow comma veto: an explicit due anchor keeps its
+                    // date when the comma phrase is a mere statement-date
+                    // mention with no date figure of its own. Bare anchors
+                    // and uncomma'd appositions still veto.
+                    let comma_lead = lookahead.trim_start().starts_with(',');
+                    let figure_after = rest.chars().any(|c| c.is_ascii_digit());
+                    if !(is_explicit && comma_lead && !figure_after) {
+                        continue;
+                    }
                 }
                 let better = match best {
                     None => true,

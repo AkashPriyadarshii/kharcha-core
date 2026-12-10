@@ -93,3 +93,17 @@ fn separate_statement_date_sentence_preserves_due_date() {
     assert_eq!(outcome.kind, "card_bill");
     assert_eq!(outcome.card_bill.unwrap().due_ms, None);
 }
+
+// Verifier residual item6: an explicit "Due on" date followed by a comma
+// statement mention with no second date figure keeps the due date; the
+// bare/no-comma statement-date vetoes above stay intact.
+#[test]
+fn explicit_due_on_comma_statement_mention_keeps_due_date() {
+    let outcome = parse_outcome(
+        "Your credit card total due Rs 500. Due on 25-Aug-2026, statement date noted.",
+        "AD-MERIDNB-T",
+        1_700_000_000_000,
+    );
+    assert_eq!(outcome.kind, "card_bill");
+    assert_eq!(outcome.card_bill.unwrap().due_ms, Some(1_787_616_000_000));
+}
