@@ -3,6 +3,14 @@
 Discipline: dated section per tag BEFORE tagging. The release workflow fails
 the build when `Cargo.toml` version and tag disagree.
 
+## Unreleased (local, no tag)
+
+- **K1 regex migration (complete):** replaced `fancy-regex` with `regex = "1"` (lock 1.13.2). Rewrote lookaround-dependent parser patterns to linear-time `regex` equivalents while preserving corpus behavior; added `tests/timing_probes.rs` adversarial probes. No FFI shape change.
+- **K2-1 money-truth (landed):** tightened money/amount parsing and truthfulness paths (exact paise handling) with regression coverage; K2-1b HIGH bypass fixes still pending.
+- **K2-trust (landed):** added `sender_trust_class` FFI export (`dlt` trust classification) so consumers can gate booking/ingest decisions using core trust semantics.
+- **K4 partial (landed):** added `proptest` property suite, enabled `[profile.release] overflow-checks = true`, removed dead `aho-corasick` dependency. CI/16KB/hash-sync remainder pending.
+- Verification snapshot (2026-12-09, local): `cargo test` 202 passed, 0 failed; 18 `#[uniffi::export]` functions.
+
 ## v0.2.0 — 2026-12-05
 
 v0.2.0 release (94 tests, Rust 2024 edition):

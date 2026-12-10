@@ -132,7 +132,7 @@ static_re!(UPI_REF_BARE_RE, r"\b([0-9]{12})\b");
 static_re!(EMI_WORD_RE, r"\bEMI\b");
 static_re!(
     WAS_NOT_DEBITED_RE,
-    r"\b(?:was[ \t\n\x0B\f\r]+not|wasn't)[ \t\n\x0B\f\r]+debited\b"
+    r"\b(?:(?:was|is)[ \t\n\x0B\f\r]+not|wasn't|isn't|could[ \t\n\x0B\f\r]+not|couldn't|can[ \t\n\x0B\f\r]*not|cannot)[ \t\n\x0B\f\r]+(?:be[ \t\n\x0B\f\r]+)?(?:debited|credited)\b"
 );
 static_re!(CHARGE_WORD_RE, r"\bcharges?\b");
 static_re!(DEBITED_WORD_RE, r"\bdebited\b");
@@ -167,7 +167,7 @@ static_re!(
     // Slice E: filler words after the keyword ("limit is …", "Balance
     // available …") still mark the following figure as limit/balance, never
     // the transaction amount. Real footers ("Avl Lmt: …") are unaffected.
-    r"\b(?:bal|balance|avl[ \t\n\x0B\f\r]*(?:bal|balance|lmt|limit)|available[ \t\n\x0B\f\r]*(?:credit[ \t\n\x0B\f\r]*limit|bal|balance|limit)|avail[ \t\n\x0B\f\r]*lmt|clr[ \t\n\x0B\f\r]*bal|net[ \t\n\x0B\f\r]*bal|limit|credit[ \t\n\x0B\f\r]*limit|outstanding|total[ \t\n\x0B\f\r]+outstanding|total[ \t\n\x0B\f\r]+due|amount[ \t\n\x0B\f\r]+due|minimum[ \t\n\x0B\f\r]+due|min[ \t\n\x0B\f\r]+due)(?:[ \t\n\x0B\f\r]+(?:is|was|remaining|available))?[ \t\n\x0B\f\r:=-]*$"
+    r"\b(?:bal|balance|avl[ \t\n\x0B\f\r]*(?:bal|balance|lmt|limit)|available[ \t\n\x0B\f\r]*(?:credit[ \t\n\x0B\f\r]*limit|bal|balance|limit)|avail[ \t\n\x0B\f\r]*lmt|clr[ \t\n\x0B\f\r]*bal|net[ \t\n\x0B\f\r]*bal|limit|credit[ \t\n\x0B\f\r]*limit|outstanding[ \t\n\x0B\f\r]+amount|total[ \t\n\x0B\f\r]+outstanding[ \t\n\x0B\f\r]+amount|outstanding|total[ \t\n\x0B\f\r]+outstanding|total[ \t\n\x0B\f\r]+due|amount[ \t\n\x0B\f\r]+due|minimum[ \t\n\x0B\f\r]+due|min[ \t\n\x0B\f\r]+due)(?:[ \t\n\x0B\f\r]+(?:is|was|remaining|available))?[ \t\n\x0B\f\r:=-]*$"
 );
 static_re!(
     ACCOUNT_PREFIX_RE,

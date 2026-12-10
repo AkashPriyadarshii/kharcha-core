@@ -6,13 +6,21 @@
 
 ## Current status
 
-**v0.2.0 (2026-12-05).** `edition = "2024"`, `[profile.release]` tuned for mobile UniFFI (`opt-level = "z"`, `lto = true`, `codegen-units = 1`, `strip = true`, `overflow-checks = true`). Direct deps: `regex` 1, `uniffi` 0.33.0 (Kotlin/Swift bridge); `proptest` 1.12 dev-only. Test count refreshed from `cargo test` output; clippy/fmt zero warnings.
+**v0.2.0 crate (Cargo.toml), latest git tag `v0.1.2` (historical).** `edition = "2024"`, `[profile.release]` tuned for mobile UniFFI (`opt-level = "z"`, `lto = true`, `codegen-units = 1`, `strip = true`, `overflow-checks = true`). Direct deps: `regex` 1, `uniffi` 0.33.0 (Kotlin/Swift bridge); `proptest` 1.12 dev-only. `overflow-checks = true` is set in `[profile.release]` (K4 partial). Measured `cargo test` (2026-12-09, local): **202 passed, 0 failed** (36+0+50+9+16+44+6+29+12+0 across test binaries). FFI exports: **18** (`#[uniffi::export]` in `src/ffi.rs`). Clippy/fmt clean at last verification.
 
-New in v0.2.0:
+New in v0.2.0 (landed earlier):
 - `src/dlt.rs`: Layer 0 TRAI DLT gate (`-P` promotional dropped; `-T`, `-S`, `-G` allowed) + `is_known_bank_sender`
 - `src/rules.rs`: priority-ordered smart rules engine (`Contains`, `StartsWith`, `Exact`)
 - `src/recurring.rs`: Weekly/Monthly/Yearly subscription cadence detector
 - `src/non_transaction.rs`: NPCI 24h-prior UPI AutoPay Pre-Debit Notification (PDN) & mandate lifecycle guard
+
+Recent landed work (local, measured):
+- **K1 regex migration (complete):** `fancy-regex` removed; `regex = "1"` (lock 1.13.2). Lookaround rewrites in parser keep corpus behavior; `tests/timing_probes.rs` added.
+- **K2-1 money-truth:** exact paise/money-truth hardening in parser/engine paths (landed in working history).
+- **K2-trust:** `sender_trust_class` FFI export added for consumer DLT/booking trust decisions; Kotlin consumer uses it for booking gate.
+- **K4 partial:** `proptest` suite added, release `overflow-checks = true`, dead `aho-corasick` dependency removed.
+
+Pending (not claimed landed): K2-1b HIGH bypass fixes; K4 CI/16KB/hash-sync remainder; rebuild/sync consumer `.so` + regenerated Kotlin bindings as needed per FFI/behavior change; final device loop on user go.
 
 Better-than-parents bets shipped:
 - `engine::parse(sms, sender, ts)` — single entry, sender-aware dispatch shape
@@ -34,12 +42,11 @@ Better-than-parents bets shipped:
 
 ## Next up (needs "go" per slice)
 
-1. **FFI bindings done (2026-09-16).** `ffi.rs` + scaffolding + `cdylib`;
-   `bindings/kotlin/uniffi/kharcha_core/kharcha_core.kt` (74 KB) generated
-   with uniffi-bindgen 0.33.0 — all FFI fns + records + enums verified.
-   Regen: `uniffi-bindgen generate --library ./target/debug/kharcha_core.dll --language kotlin --out-dir ./bindings/kotlin` (run from crate dir).
-2. v1.x: bank backends behind `engine::parse` (specific-first dispatch, written fresh)
-3. Corpus growth: harvest harder SMS samples from kharcha test dir + field captures
+1. **K2-1b HIGH bypass fixes** — close remaining money-truth/parser bypasses identified in review; add corpus rows first (regression rule).
+2. **K4 remainder** — CI wiring, 16KB cap/hash-sync checks, and any remaining hardening not in the partial land.
+3. **FFI/bindings discipline** — after any FFI shape change: rebuild `.so` (arm64 + x86_64 as needed), regenerate Kotlin bindings with uniffi-bindgen 0.33.0, copy pair into kharcha module together.
+4. v1.x: bank backends behind `engine::parse` (specific-first dispatch, written fresh).
+5. Corpus growth: harvest harder SMS samples from kharcha test dir + field captures.
 
 Direction locked (owner): Flutter/Dart is being removed. Consumers are
 Kotlin (uniffi/JNI) + Rust only. `docs/INTEGRATION.md` (human) +

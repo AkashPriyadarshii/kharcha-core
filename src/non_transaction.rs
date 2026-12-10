@@ -146,10 +146,108 @@ fn has_settled_verb(text: &str) -> bool {
         .any(|verb| has_unnegated_word(text, verb))
 }
 
+fn token_is_prospective_marker(tok: &str) -> bool {
+    matches!(tok, "be" | "being")
+}
+
 fn has_completed_refund_credit(text: &str) -> bool {
+    let tokens = word_tokens(text);
     ["credited", "deposited", "received", "refunded"]
         .iter()
-        .any(|verb| has_unnegated_word(text, verb))
+        .any(|verb| {
+            tokens.iter().enumerate().any(|(i, tok)| {
+                *tok == *verb
+                    && !tokens[..i]
+                        .iter()
+                        .rev()
+                        .take(3)
+                        .any(|prior| token_is_negation(prior) || token_is_prospective_marker(prior))
+            })
+        })
+}
+
+fn has_strong_bill_reminder(text: &str) -> bool {
+    [
+        "is due",
+        "due date",
+        "due on",
+        "pay before",
+        "pay your bill",
+        "overdue",
+        "payment reminder",
+        "minimum due",
+        "min due",
+        "pay at least",
+        "payment of at least",
+        "bill generated",
+        "statement for",
+        "statement generated",
+        "e-statement",
+        "convert to emi",
+        "into emi",
+    ]
+    .iter()
+    .any(|m| text.contains(m))
+}
+
+fn is_bill_notice_only(text: &str) -> bool {
+    let has_bill_marker = [
+        "outstanding amount",
+        "outstanding",
+        "total due",
+        "amount due",
+        "minimum due",
+        "min due",
+        "bill due",
+        "bill amount",
+        "bill of",
+        "statement for",
+        "statement generated",
+        "e-statement",
+        "payment reminder",
+        "is due",
+        "due date",
+        "due on",
+        "pay before",
+        "pay your bill",
+        "overdue",
+    ]
+    .iter()
+    .any(|m| text.contains(m));
+    if !has_bill_marker {
+        return false;
+    }
+    // Standalone bill reminder signals: no completed spend/charge settlement.
+    let has_settled = ["spent", "debited", "charged", "paid"]
+        .iter()
+        .any(|v| has_unnegated_word(text, v));
+    let has_merchant_anchor =
+        text.contains(" at ") || text.contains(" to ") || text.contains(" from ");
+    // If it has a settled spend verb and a merchant anchor, it's likely a
+    // spend alert that merely includes an outstanding/balance header; do not
+    // treat as a bill-only notice (lets parser decide, which already guards
+    // balance/limit figures). Keep strong reminder cues as bill-only.
+    !(has_settled && has_merchant_anchor) || has_strong_bill_reminder(text)
+}
+
+fn spend_alert_with_bill_header(text: &str) -> bool {
+    let has_bill_header = [
+        "outstanding amount",
+        "outstanding",
+        "total due",
+        "amount due",
+    ]
+    .iter()
+    .any(|m| text.contains(m));
+    if !has_bill_header || has_strong_bill_reminder(text) {
+        return false;
+    }
+    let has_settled = ["spent", "debited", "charged", "paid"]
+        .iter()
+        .any(|v| has_unnegated_word(text, v));
+    let has_merchant_anchor =
+        text.contains(" at ") || text.contains(" to ") || text.contains(" from ");
+    has_settled && has_merchant_anchor
 }
 
 fn is_prospective_refund(text: &str) -> bool {
@@ -165,14 +263,39 @@ fn is_prospective_refund(text: &str) -> bool {
         "will hit",
         "will reach",
         "will show",
+        "expected in",
+        "expected within",
+        "expected to be credited",
+        "expected to be reflected",
+        "expected to be deposited",
+        "expected to reflect",
+        "expected to credit",
+        "to be credited in",
+        "to be reflected in",
     ]
     .iter()
     .any(|phrase| text.contains(phrase));
     if future_reflect {
-        return true;
+        // Prospective timing/expectation means not booked, even if text also
+        // says "processed to/into account" (destination anchor must not void
+        // a prospective veto unless a completed credit verb is present).
+        return !has_completed_refund_credit(text);
     }
-    let has_destination_anchor = text.contains("processed to") || text.contains("processed into");
-    text.contains("processed") && !has_completed_refund_credit(text) && !has_destination_anchor
+    let has_destination_anchor = text.contains("processed to your bank")
+        || text.contains("processed into your bank")
+        || text.contains("processed to bank")
+        || text.contains("processed into bank");
+    // "processed" alone is not a completed credit. Narrow legacy anchor:
+    // "processed to/into your bank" (real credit confirmations) stays bookable
+    // when no prospective timing exists; generic "processed to your account"
+    // without a completed credit verb is treated as prospective/incomplete.
+    let explicit_not_credited = text.contains("not yet credited")
+        || text.contains("not credited")
+        || text.contains("no credit yet");
+    if has_destination_anchor {
+        return explicit_not_credited && !has_completed_refund_credit(text);
+    }
+    text.contains("processed") && !has_completed_refund_credit(text)
 }
 
 /// True if `text` is a non-transaction message. The pattern is static and
@@ -192,6 +315,12 @@ pub fn is_non_transaction(text: &str) -> bool {
         return true;
     }
     if is_prospective_refund(&lc) {
+        return true;
+    }
+    if spend_alert_with_bill_header(&lc) {
+        return false;
+    }
+    if is_bill_notice_only(&lc) {
         return true;
     }
     compiled().is_match(t)
