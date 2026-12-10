@@ -4,7 +4,15 @@
 >
 > PUBLIC: https://github.com/AkashPriyadarshii/kharcha-core (MIT, `main`).
 
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:a882faea23b2971f218c1e7e4d44d542b3a2f089f1677e9147f64e12d6d4c35e -->
+
 ## Current status
+
+- Hold handling recognises completed paid clauses in authorisation alerts. Prospective or negated paid wording still leaves the hold in place.
+
+<!-- /coderabbit-ai-generated:v1 -->
 
 **v0.2.0 crate (Cargo.toml), latest git tag `v0.2.0` (`af2e27e`, verified local `git tag -l` + remote `git ls-remote --tags origin`).** `edition = "2024"`, `[profile.release]` tuned for mobile UniFFI (`opt-level = "z"`, `lto = true`, `codegen-units = 1`, `strip = true`, `overflow-checks = true`). Direct deps: `regex` 1, `uniffi` 0.33.0 (Kotlin/Swift bridge); `proptest` 1.12 dev-only. `overflow-checks = true` is set in `[profile.release]` (K4 partial). Measured `cargo test` (2026-12-10, local, re-measured in docs refresh): **253 passed, 0 failed** (36+0+11+18+22+50+9+16+44+6+29+12+0 across test binaries; +18 is wave-3 `tests/k2_1c_bypasses.rs`, +22 is `tests/k2_1d_bypasses.rs`). FFI exports: **18** (`#[uniffi::export]` in `src/ffi.rs`). Clippy/fmt clean at last verification.
 

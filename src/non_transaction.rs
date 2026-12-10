@@ -143,15 +143,30 @@ fn has_hold_state(text: &str) -> bool {
 }
 
 fn has_settled_verb(text: &str) -> bool {
-    ["debited", "spent", "charged"]
+    if ["debited", "spent", "charged"]
         .iter()
         .any(|verb| has_unnegated_word(text, verb))
+    {
+        return true;
+    }
+    // A hold may accompany a completed payment, but "will be paid" and
+    // "not yet paid" are not evidence of settlement.
+    let tokens = word_tokens(text);
+    tokens.iter().enumerate().any(|(i, tok)| {
+        *tok == "paid"
+            && !tokens[..i].iter().rev().take(3).any(|prior| {
+                token_is_negation(prior)
+                    || token_is_prospective_marker(prior)
+                    || matches!(
+                        *prior,
+                        "if" | "may" | "might" | "must" | "should" | "could" | "would"
+                    )
+            })
+    })
 }
 
 fn token_is_prospective_marker(tok: &str) -> bool {
-    // "shall/will/expected be credited" is prospective, not a completed
-    // credit; the 3-token window in `has_completed_refund_credit` keeps a
-    // genuine completed credit elsewhere in the text bookable.
+    // "Shall/will/expected be credited (or paid)" describes future money movement.
     matches!(tok, "be" | "being" | "shall" | "will" | "expected")
 }
 

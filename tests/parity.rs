@@ -16,6 +16,31 @@ fn gpay_debit() {
 }
 
 #[test]
+fn authorised_payment_with_completed_paid_clause_is_an_expense() {
+    for sms in [
+        "Rs 500 authorised and paid to Fernkart. Ref 123456789012",
+        "Paid Rs 500 to Fernkart. Card payment authorized. Ref 123456789012",
+    ] {
+        let p = parsed(sms);
+        assert_eq!(p.amount_paise, 50000);
+        assert!(!p.is_income);
+    }
+}
+
+#[test]
+fn authorised_payment_with_incomplete_paid_clause_is_rejected() {
+    for sms in [
+        "Rs 500 authorised but not yet paid to Fernkart. Ref 123456789012",
+        "Rs 500 authorised but hasn’t been paid to Fernkart. Ref 123456789012",
+        "Rs 500 authorized and will be paid to Fernkart. Ref 123456789012",
+        "Rs 500 authorised and is being paid to Fernkart. Ref 123456789012",
+        "Rs 500 authorised. Payment pending; to be paid to Fernkart. Ref 123456789012",
+    ] {
+        assert!(parse_upi_notification(sms).is_none(), "{sms}");
+    }
+}
+
+#[test]
 fn phonepe_debit() {
     let p = parsed("Rs 320.50 debited from a/c at Zomato. UTR 9876543210");
     assert_eq!(p.amount_paise, 32050);
