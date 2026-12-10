@@ -566,6 +566,16 @@ fn card_bill_due_date_respects_clause_separators() {
 }
 
 #[test]
+fn statement_date_in_next_sentence_preserves_card_due_date() {
+    let body =
+        "Your credit card total due Rs 500. Due on 25-Aug-2026. Statement date: 01-Aug-2026.";
+    let outcome = kharcha_core::parse_outcome(body, "AD-MERIDNB-T", 1_700_000_000_000);
+    assert_eq!(outcome.kind, "card_bill");
+    assert!(outcome.payment.is_none());
+    assert_eq!(outcome.card_bill.unwrap().due_ms, Some(1_787_616_000_000));
+}
+
+#[test]
 fn spam_rejections() {
     for s in [
         "Ur recharge is ending or will end plz recharge with 196rs",

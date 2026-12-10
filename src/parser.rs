@@ -635,16 +635,22 @@ fn extract_due_ms(text: &str) -> Option<i64> {
             for (cand_start, cand_end, ms) in candidates {
                 let Some(ms) = ms else { continue };
                 let global_end = label_end + cand_end;
-                // Any date followed within ~24 chars by "statement date" is
-                // a statement date, regardless of an intervening comma.
+                // An adjacent "statement date" can label this date through
+                // a comma, but a sentence-ending period breaks the link.
                 let lookahead: String = text[global_end..].chars().take(24).collect();
                 let normalized = lookahead
                     .to_lowercase()
                     .split_whitespace()
                     .collect::<Vec<_>>()
                     .join(" ");
-                let normalized = normalized.trim_start_matches([',', ';', ':']);
-                if normalized.contains("statement date") {
+                let normalized =
+                    normalized.trim_start_matches(|c: char| c.is_whitespace() || ",;:".contains(c));
+                if normalized
+                    .strip_prefix("statement date")
+                    .is_some_and(|rest| {
+                        !rest.starts_with(|c: char| c.is_alphanumeric() || c == '_')
+                    })
+                {
                     continue;
                 }
                 let better = match best {

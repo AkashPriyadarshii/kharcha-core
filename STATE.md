@@ -23,11 +23,13 @@
 
 <!-- coderabbit-ai-generated:v1 -->
 
-<!-- coderabbit-ai-generated-section:v1:f12424c354d888aca25666aed5f781fa1f137ebeede0cc1a6606ee9251ddbc87 -->
+<!-- coderabbit-ai-generated-section:v1:ea407a14f042a1bda8ad5831194ad5b7e7c0d86cdead4b72bca95cd98bc8cbec -->
 
 Bill headers can accompany a settled charge. Future payment wording such as “will be charged” still prevents booking. Standalone card bill notices with labels such as “payment due” or “minimum payable” reach bill extraction without booking a debit.
 
 First debit notices are classified as upcoming and do not produce a payment.
+
+Card bill extraction keeps the due date when a separate sentence starts with “Statement date.” A comma followed by “statement date” can still label the preceding date.
 
 <!-- /coderabbit-ai-generated:v1 -->
 
