@@ -171,6 +171,33 @@ fn has_completed_refund_credit(text: &str) -> bool {
         })
 }
 
+fn has_completed_fee_debit(text: &str) -> bool {
+    // Keep currency abbreviations and punctuation within amounts intact.
+    static CLAUSE: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?:\b(?:rs|inr)\.|[0-9]+(?:[.,][0-9]+)+|[^.!?,;\r\n])+")
+            .expect("static fee clause pattern")
+    });
+    CLAUSE.find_iter(text).any(|clause| {
+        let clause = clause.as_str();
+        let tokens = word_tokens(clause);
+        (tokens.contains(&"rs") || tokens.contains(&"inr") || clause.contains('₹'))
+            && tokens.iter().any(|t| {
+                matches!(
+                    *t,
+                    "charge" | "charges" | "penalty" | "penalties" | "penal" | "fee" | "fees"
+                )
+            })
+            && tokens.iter().enumerate().any(|(i, tok)| {
+                matches!(*tok, "debited" | "charged")
+                    && !tokens[..i]
+                        .iter()
+                        .rev()
+                        .take(3)
+                        .any(|prior| token_is_negation(prior) || token_is_prospective_marker(prior))
+            })
+    })
+}
+
 fn has_strong_bill_reminder(text: &str) -> bool {
     [
         "is due",
@@ -340,20 +367,11 @@ pub fn is_non_transaction(text: &str) -> bool {
     }
     // MED-1: a failed EMI debit that still booked its bounce charge is a
     // real expense (the charge), not a failed transaction. Requires EMI +
-    // failed-debit wording + a currency amount + charge-like wording
-    // (charge/penalty/penal/fee, word-boundary tokens) + a settled
-    // debited/charged verb; a bare failed EMI still rejects below.
+    // failed-debit wording and a completed debit in the fee clause.
     let tokens = word_tokens(&lc);
     let is_emi_failed_charge = tokens.contains(&"emi")
         && (lc.contains("failed to debit") || lc.contains("debit failed"))
-        && (tokens.contains(&"rs") || tokens.contains(&"inr") || lc.contains('₹'))
-        && tokens.iter().any(|t| {
-            matches!(
-                *t,
-                "charge" | "charges" | "penalty" | "penalties" | "penal" | "fee" | "fees"
-            )
-        })
-        && (has_unnegated_word(&lc, "debited") || has_unnegated_word(&lc, "charged"));
+        && has_completed_fee_debit(&lc);
     if is_emi_failed_charge {
         return false;
     }

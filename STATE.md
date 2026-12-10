@@ -25,6 +25,14 @@ Recent landed work (local, measured):
 - **K4 CI remainder (landed, `ad62643`):** unconditional cargo test/clippy/fmt/audit CI, 16 KB ELF gate, hash-sync gate, NDK r28 pin.
 - **cargo-fuzz scaffold (landed, `d5895c1`):** standalone `fuzz/` crate (`parse_capture` target + seed corpus) + Linux nightly CI. Compiles and runs locally under WSL Ubuntu: cargo-fuzz regression PASS (nightly 1.102, clang 21, cargo-fuzz 0.13.2, `CARGO_BUILD_JOBS=2`, corpus replay exit 0, cov 8692; `.wslconfig` 2 GB/2 CPU/1 GB swap written, applies on next restart); GitHub `ubuntu-latest` nightly job still unverified until owner-approved push; not part of the local 253-test count.
 
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:43ae361fbcfa0d2d046c85789cddabc0093afbff9a56d80637a34f3ef0dfe0da -->
+
+Working tree: the failed EMI exception requires a completed debit in the fee clause. Future fee notices remain unbooked.
+
+<!-- /coderabbit-ai-generated:v1 -->
+
 Pending (not claimed landed): structured `ParseOutcome`/K2-2; DB v7 + card-bill extraction (native B, blocked on the owner privacy decision re SMS evidence on booked transactions); fuzz CI proof (above); rebuild/sync consumer `.so` + regenerated Kotlin bindings as needed per FFI/behavior change; final device loop on user go.
 
 Better-than-parents bets shipped:

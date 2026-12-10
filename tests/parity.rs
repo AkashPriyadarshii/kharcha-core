@@ -56,6 +56,28 @@ fn bank_debit_message() {
 }
 
 #[test]
+fn failed_emi_requires_a_completed_fee_debit() {
+    for text in [
+        "Debit failed for EMI of Rs 21,400. Fee of Rs 590 will be debited. Ref 123456789012",
+        "Failed to debit EMI of Rs 21,400. Fee of Rs 590 will be charged. Ref 123456789012",
+        "Debit failed for EMI of Rs 21,400. Fee of Rs 590 is applicable. Rs 100 debited at Amazon. Ref 123456789012",
+    ] {
+        assert!(
+            parse_upi_notification(text).is_none(),
+            "must not book: {text}"
+        );
+    }
+
+    for fee in ["Fee of Rs 590 debited", "Fee of Rs. 590.00 charged"] {
+        let p = parsed(&format!(
+            "Debit failed for EMI of Rs 21,400. {fee}. Ref 123456789012"
+        ));
+        assert_eq!(p.amount_paise, 59000);
+        assert!(!p.is_income);
+    }
+}
+
+#[test]
 fn unknown_merchant_falls_back() {
     let p = parsed("₹100 debited. UTR 1111111111");
     assert_eq!(p.merchant, "Unknown");
