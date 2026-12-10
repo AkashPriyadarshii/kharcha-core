@@ -22,6 +22,8 @@ Bill headers can accompany a settled charge. Future payment wording such as “w
 
 <!-- /coderabbit-ai-generated:v1 -->
 
+- Beneficiary account or name details no longer block incoming credits; send-side delivery reports with “credited to the beneficiary” still reject.
+
 <!-- coderabbit-ai-generated:v1 -->
 
 <!-- coderabbit-ai-generated-section:v1:321820f6571e7f13ce1bbfa4af27bcb1b5fcbe9ea102bfc37e1930ae7bd3f9cc -->

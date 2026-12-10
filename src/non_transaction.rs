@@ -8,7 +8,7 @@
 //!   divergence, and only when non-ASCII word chars touch ASCII keywords;
 //!   the parity corpus is real-world SMS (ASCII) and proves the behavior.
 //! - Otherwise patterns are verbatim from the Dart source so the two files
-//!   stay diffable. No lookarounds were ever needed here.
+//!   stay diffable, except for the beneficiary delivery report rule below.
 
 use std::sync::LazyLock;
 
@@ -78,7 +78,7 @@ fn non_bill_pattern() -> &'static Regex {
             // Beneficiary delivery reports + future mandate instructions (Slice E):
             // the send-side credit is already booked; a registered mandate /
             // first future debit has moved no money yet.
-            r#"credited to (?:the )?beneficiary|beneficiary (?:account|name)|"#,
+            r#"credited to (?:the )?beneficiary|"#,
             r#"auto-debit instruction|instruction registered|first debit on|e-mandate (?:set|registered|created)|mandate (?:set up|registered)|"#,
             // 6. Failed, Declined, Blocked & Attempted transactions
             r#"attempted (?:txn|transaction)|blocked by bank|was blocked|blocked due to|"#,
