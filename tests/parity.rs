@@ -1,7 +1,7 @@
 //! Parity harness: every case from kharcha `test/upi_parser_test.dart`,
 //! asserted in paise. A port without a row here is not done.
 
-use kharcha_core::{ParsedPayment, encode_inbox_line, parse_upi_notification};
+use kharcha_core::{ParsedPayment, encode_inbox_line, is_non_transaction, parse_upi_notification};
 
 fn parsed(text: &str) -> ParsedPayment {
     parse_upi_notification(text).unwrap_or_else(|| panic!("expected payment: {text}"))
@@ -16,27 +16,27 @@ fn gpay_debit() {
 }
 
 #[test]
-fn failed_emi_books_the_settled_fee_in_either_word_order() {
-    for text in [
-        "Debit failed for EMI of Rs 21,400. Rs. 590.50 was debited as a fee. Available balance Rs 4,000.",
-        "Charged Rs 590.50 as a fee; EMI of Rs 21,400 was not debited.",
-        "EMI of Rs 21,400 returned unpaid. Return charge of Rs 590.50 debited.",
+fn authorised_payment_with_completed_paid_clause_is_an_expense() {
+    for sms in [
+        "Rs 500 authorised and paid to Fernkart. Ref 123456789012",
+        "Paid Rs 500 to Fernkart. Card payment authorized. Ref 123456789012",
     ] {
-        let p = parsed(text);
-        assert_eq!(p.amount_paise, 59050, "{text}");
-        assert!(!p.is_income, "{text}");
+        let p = parsed(sms);
+        assert_eq!(p.amount_paise, 50000);
+        assert!(!p.is_income);
     }
 }
 
 #[test]
-fn failed_emi_does_not_mix_fee_details_across_clauses() {
-    for text in [
-        "Debit failed for EMI of Rs 21,400. Fee of Rs 590 is applicable. Account was debited.",
-        "Debit failed for EMI of Rs 21,400. Bounce fee debited. Available balance Rs 4,000.",
-        "Debit failed for EMI of Rs 21,400; fee of Rs 590 was not charged.",
-        "Could not be\ndebited for EMI of Rs 21,400 due to an overdue fee.",
+fn authorised_payment_with_incomplete_paid_clause_is_rejected() {
+    for sms in [
+        "Rs 500 authorised but not yet paid to Fernkart. Ref 123456789012",
+        "Rs 500 authorised but hasn’t been paid to Fernkart. Ref 123456789012",
+        "Rs 500 authorized and will be paid to Fernkart. Ref 123456789012",
+        "Rs 500 authorised and is being paid to Fernkart. Ref 123456789012",
+        "Rs 500 authorised. Payment pending; to be paid to Fernkart. Ref 123456789012",
     ] {
-        assert!(parse_upi_notification(text).is_none(), "{text}");
+        assert!(parse_upi_notification(sms).is_none(), "{sms}");
     }
 }
 
@@ -78,6 +78,70 @@ fn bank_debit_message() {
     assert_eq!(p.amount_paise, 250000);
     assert!(!p.is_income);
     assert_eq!(p.merchant, "Amazon");
+}
+
+#[test]
+fn failed_emi_books_the_settled_fee_in_either_word_order() {
+    for text in [
+        "Debit failed for EMI of Rs 21,400. Rs. 590.50 was debited as a fee. Available balance Rs 4,000.",
+        "Charged Rs 590.50 as a fee; EMI of Rs 21,400 was not debited.",
+        "EMI of Rs 21,400 returned unpaid. Return charge of Rs 590.50 debited.",
+    ] {
+        let p = parsed(text);
+        assert_eq!(p.amount_paise, 59050, "{text}");
+        assert!(!p.is_income, "{text}");
+    }
+}
+
+#[test]
+fn failed_emi_does_not_mix_fee_details_across_clauses() {
+    for text in [
+        "Debit failed for EMI of Rs 21,400. Fee of Rs 590 is applicable. Account was debited.",
+        "Debit failed for EMI of Rs 21,400. Bounce fee debited. Available balance Rs 4,000.",
+        "Debit failed for EMI of Rs 21,400; fee of Rs 590 was not charged.",
+        "Could not be\ndebited for EMI of Rs 21,400 due to an overdue fee.",
+    ] {
+        assert!(parse_upi_notification(text).is_none(), "{text}");
+    }
+}
+
+#[test]
+fn failed_emi_requires_a_completed_fee_debit() {
+    for text in [
+        "Debit failed for EMI of Rs 21,400. Fee of Rs 590 will be debited. Ref 123456789012",
+        "Failed to debit EMI of Rs 21,400. Fee of Rs 590 will be charged. Ref 123456789012",
+        "Debit failed for EMI of Rs 21,400. Fee of Rs 590 is applicable. Rs 100 debited at Amazon. Ref 123456789012",
+    ] {
+        assert!(
+            parse_upi_notification(text).is_none(),
+            "must not book: {text}"
+        );
+    }
+
+    let settled = parsed(
+        "Debit failed for EMI of Rs 21,400. Fee of Rs 900 will be debited. Rs 590 was charged as a fee.",
+    );
+    assert_eq!(settled.amount_paise, 59000);
+    assert!(!settled.is_income);
+
+    for fee in ["Fee of Rs 590 debited", "Fee of Rs. 590.00 charged"] {
+        let p = parsed(&format!(
+            "Debit failed for EMI of Rs 21,400. {fee}. Ref 123456789012"
+        ));
+        assert_eq!(p.amount_paise, 59000);
+        assert!(!p.is_income);
+    }
+}
+
+#[test]
+fn bill_header_only_allows_settled_charge() {
+    let future = "Amount payable Rs 14,200. Rs 1,200 will be charged at Chai Point.";
+    assert!(is_non_transaction(future));
+    assert!(parse_upi_notification(future).is_none());
+
+    let settled = parsed("Amount payable Rs 14,200. Rs 1,200 was charged at Chai Point.");
+    assert_eq!(settled.amount_paise, 120000);
+    assert!(!settled.is_income);
 }
 
 #[test]
@@ -166,6 +230,70 @@ fn sbi_transfer() {
     assert_eq!(p.upi_ref.as_deref(), Some("892019283019"));
     // "ending 4321" without in/with is not a mask in either engine — pinned.
     assert!(p.account_mask.is_none());
+}
+
+#[test]
+fn own_account_transfers_are_expense_side() {
+    // Explicit self transfer, even when the message also says UPI.
+    let self_transfer = parsed(
+        "Rs 7,500 transferred from A/c XX1111 to A/c XX2222 via UPI. Self transfer. Ref 667788990011",
+    );
+    assert_eq!(self_transfer.amount_paise, 750_000);
+    assert!(!self_transfer.is_income);
+    assert_eq!(self_transfer.payment_method.as_deref(), Some("TRANSFER"));
+    assert_eq!(self_transfer.note.as_deref(), Some("from 1111 to 2222"));
+
+    // The credit wording would normally make this income.
+    let own_account = parsed(
+        "INR 7,500 debited from A/c XX1111 and credited to A/c XX2222 towards own account transfer. Ref 667788990012",
+    );
+    assert_eq!(own_account.amount_paise, 750_000);
+    assert!(!own_account.is_income);
+    assert_eq!(own_account.payment_method.as_deref(), Some("TRANSFER"));
+    assert_eq!(own_account.note.as_deref(), Some("from 1111 to 2222"));
+
+    // Account types and from/to wording also identify a transfer.
+    let savings_to_current = parsed(
+        "Rs 2,000 transferred from your savings A/c XX3333 to your current A/c XX4444. Ref 667788990015",
+    );
+    assert_eq!(savings_to_current.amount_paise, 200_000);
+    assert!(!savings_to_current.is_income);
+    assert_eq!(
+        savings_to_current.payment_method.as_deref(),
+        Some("TRANSFER")
+    );
+    assert_eq!(
+        savings_to_current.note.as_deref(),
+        Some("from 3333 to 4444")
+    );
+}
+
+#[test]
+fn own_transfer_requires_distinct_masks_and_own_wording() {
+    // One mask, or the same mask twice, leaves a credit as income.
+    let one_mask =
+        parsed("Rs 1,500 credited to A/c XX1111 towards own account transfer. Ref 667788990016");
+    assert_eq!(one_mask.amount_paise, 150_000);
+    assert!(one_mask.is_income);
+    assert_eq!(one_mask.payment_method, None);
+    assert_eq!(one_mask.note, None);
+
+    let repeated_mask = parsed(
+        "Rs 1,500 debited from A/c XX1111 and credited to A/c XX1111 towards own account transfer. Ref 667788990014",
+    );
+    assert_eq!(repeated_mask.amount_paise, 150_000);
+    assert!(repeated_mask.is_income);
+    assert_eq!(repeated_mask.payment_method, None);
+    assert_eq!(repeated_mask.note, None);
+
+    // Two distinct masks alone do not make a payment to a person a transfer.
+    let person = parsed(
+        "Rs 4,000 transferred from your A/c XX1111 to your friend's A/c XX2222. Ref 667788990013",
+    );
+    assert_eq!(person.amount_paise, 400_000);
+    assert!(!person.is_income);
+    assert_eq!(person.payment_method, None);
+    assert_eq!(person.note, None);
 }
 
 #[test]

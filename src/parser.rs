@@ -15,7 +15,7 @@ use std::sync::LazyLock;
 use regex::{Captures, Regex};
 
 use crate::money::parse_amount_paise;
-use crate::non_transaction::{ASCII_CI, has_unnegated_word, is_non_transaction};
+use crate::non_transaction::{ASCII_CI, has_completed_word, is_non_transaction};
 
 /// Hard input cap — the parser's own guard, so DIRECT callers (not just
 /// `engine::parse`) can't regex-paste megabytes. Real SMS/notifications are
@@ -426,7 +426,7 @@ fn find_emi_bounce_charge_amount(text: &str) -> Option<String> {
         let lower = body.to_ascii_lowercase();
         let Some(settled) = DEBITED_WORD_RE
             .find_iter(&lower)
-            .find(|verb| has_unnegated_word(&lower[..verb.end()], verb.as_str()))
+            .find(|verb| has_completed_word(&lower[..verb.end()], &[verb.as_str()]))
         else {
             continue;
         };
