@@ -1,0 +1,17 @@
+[package]
+name = "kharcha-core-fuzz"
+version = "0.2.0"
+edition = "2021"
+publish = false
+
+[workspace]
+
+[dependencies]
+libfuzzer-sys = "0.4"
+kharcha-core = { path = ".." }
+
+[[bin]]
+name = "parse_capture"
+path = "fuzz_targets/parse_capture.rs"
+test = false
+doc = false
