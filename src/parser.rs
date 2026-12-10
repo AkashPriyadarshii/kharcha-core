@@ -184,6 +184,11 @@ static_re!(
 );
 static_re!(DEBITED_WORD_RE, r"\b(?:debited|charged)\b");
 static_re!(
+    COMPLETED_DEBIT_GAP_RE,
+    // Only allow wording that directly joins the amount to a completed verb.
+    r"\A(?:/-)?[ \t]*(?:(?:was|were|is|are|(?:has|have|had)[ \t]+been)[ \t]+)?(?:(?:successfully|already|just)[ \t]+)?\z"
+);
+static_re!(
     INFO_MERCHANT_RE,
     r"Info[:\-][ \t\n\x0B\f\r]*(?:UPI\/(?:DR|CR|P2A|P2M|P2P|REV)\/[0-9]+\/|UPI\/[0-9]+\/)?([A-Za-z0-9][A-Za-z0-9 &.\-@]{1,60}?)(?:[ \t\n\x0B\f\r]*\.|[ \t\n\x0B\f\r]+(?:Avl|Available|Bal|Balance|Limit|Ref|UPI|Call)|$)"
 );
@@ -1482,18 +1487,16 @@ fn find_pre_anchor_charge_amount<'a>(
         .into_iter()
         .rfind(|m| m.start() < was_not.start())?
         .start();
-    let settled = find_all(&DEBITED_WORD_RE, text)
+    // Keep the nearest completed debit even if a later debit is only planned.
+    find_all(&DEBITED_WORD_RE, &text[..emi_start])
         .into_iter()
-        .rfind(|m| m.end() <= emi_start)?;
-    // Known residuals (accepted): with multiple pre-anchor debits the
-    // amount uses the nearest debit, but merchant attribution may come
-    // from a different pre-anchor debit in synthetic multi-event
-    // bundles (amounts/direction verified correct). This fallback also
-    // needs no charge/fee/penalty wording: a genuine completed
-    // pre-anchor debit books without it — synthetic bundle only;
-    // production SMS reports one event.
-    let m = amounts.iter().rev().find(|m| m.end() <= settled.start())?;
-    amount_capture_from_match(*m)
+        .rev()
+        .find_map(|verb| {
+            let amount = amounts.iter().rev().find(|m| m.end() <= verb.start())?;
+            is_match(&COMPLETED_DEBIT_GAP_RE, &text[amount.end()..verb.start()])
+                .then(|| amount_capture_from_match(*amount))
+                .flatten()
+        })
 }
 
 fn find_amount_settled_charge_after<'a>(
@@ -1512,6 +1515,16 @@ fn find_amount_settled_charge_after<'a>(
         let d_start = was_not_end + debited.start();
         let d_end = was_not_end + debited.end();
         let (s_start, s_end) = sentence_bounds(text, d_start, d_end);
+        let Some(amount) = amounts
+            .iter()
+            .rev()
+            .find(|m| m.start() >= s_start && m.end() <= d_start && m.start() >= was_not_end)
+        else {
+            continue;
+        };
+        if !is_match(&COMPLETED_DEBIT_GAP_RE, &text[amount.end()..d_start]) {
+            continue;
+        }
         let Some(charge) = CHARGE_WORD_RE.find_at(text, d_end) else {
             continue;
         };
@@ -1522,20 +1535,11 @@ fn find_amount_settled_charge_after<'a>(
             let (ns_start, ns_end) = sentence_bounds(text, charge.start(), charge.end());
             let immediate = ns_start > s_end && ns_start - s_end <= 2;
             let next_lower = span_of(text, ns_start, ns_end).to_lowercase();
-            let settled_label = lower_word_tokens(&next_lower)
-                .iter()
-                .any(|t| matches!(*t, "applied" | "debited" | "charged"));
-            if !immediate || !settled_label {
+            if !immediate || !has_completed_word(&next_lower, &["applied", "debited", "charged"]) {
                 continue;
             }
         }
-        if let Some(m) = amounts
-            .iter()
-            .rev()
-            .find(|m| m.start() >= s_start && m.end() <= d_start && m.start() >= was_not_end)
-        {
-            return amount_capture_from_match(*m);
-        }
+        return amount_capture_from_match(*amount);
     }
     None
 }

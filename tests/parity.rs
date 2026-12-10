@@ -297,6 +297,34 @@ fn failed_emi_requires_a_completed_fee_debit() {
 }
 
 #[test]
+fn failed_emi_fee_fallback_binds_the_completed_debit_to_its_amount() {
+    for debits in [
+        "Rs 900 will be debited and Rs 590 debited",
+        "Rs 900 will be debited, Rs 590 was charged",
+        "Rs 590 debited",
+    ] {
+        let p = parsed(&format!(
+            "Debit failed for EMI of Rs 21,400. {debits}. Bounce charge applied."
+        ));
+        assert_eq!(p.amount_paise, 59000, "{debits}");
+        assert!(!p.is_income, "{debits}");
+    }
+
+    let before = parsed(
+        "Rs 590 debited. Rs 900 shall be debited. EMI of Rs 21,400 couldn't be debited. Fee applicable.",
+    );
+    assert_eq!(before.amount_paise, 59000);
+    assert!(!before.is_income);
+
+    for text in [
+        "Debit failed for EMI of Rs 21,400. Rs 900 is applicable and your account was debited. Bounce charge applied.",
+        "Rs 900 shall be debited. EMI of Rs 21,400 couldn't be debited. Fee applicable.",
+    ] {
+        assert!(parse_upi_notification(text).is_none(), "{text}");
+    }
+}
+
+#[test]
 fn bill_header_only_allows_settled_charge() {
     let future = "Amount payable Rs 14,200. Rs 1,200 will be charged at Chai Point.";
     assert!(is_non_transaction(future));
