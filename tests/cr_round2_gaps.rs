@@ -107,3 +107,111 @@ fn explicit_due_on_comma_statement_mention_keeps_due_date() {
     assert_eq!(outcome.kind, "card_bill");
     assert_eq!(outcome.card_bill.unwrap().due_ms, Some(1_787_616_000_000));
 }
+
+#[test]
+fn paid_minimum_payment_confirmation_books() {
+    let p =
+        parsed("Minimum payment of Rs 100 was paid on your credit card XX1234. Ref 123456789012");
+    assert_eq!(p.amount_paise, 10_000);
+    assert!(!p.is_income);
+
+    let bill = parse_outcome(
+        "For your credit card, minimum payment Rs 100.",
+        "AD-MERIDNB-T",
+        1_700_000_000_000,
+    );
+    assert_eq!(bill.kind, "card_bill");
+    assert!(bill.payment.is_none());
+}
+
+#[test]
+fn inr_dot_triggers_financial_unparsed_and_amounts() {
+    let o = parse_outcome("Account alert: INR. 500", "AD-MERIDNB-T", 1_700_000_000_000);
+    assert_eq!(o.kind, "financial_unparsed");
+}
+
+#[test]
+fn completed_debit_gap_allows_now_adverb() {
+    let p = parsed(
+        "Debit failed for EMI of Rs 21,400. Rs 590 has now been debited. Bounce charge applied.",
+    );
+    assert_eq!(p.amount_paise, 59_000);
+    assert!(!p.is_income);
+}
+
+#[test]
+fn card_bill_rejects_year_first_bare_date_as_amount() {
+    let o = parse_outcome(
+        "Your credit card total due 2026-08-25. Minimum due Rs 100.",
+        "AD-MERIDNB-T",
+        1_700_000_000_000,
+    );
+    assert_eq!(o.kind, "card_bill");
+    let bill = o.card_bill.unwrap();
+    assert_eq!(bill.total_due_paise, None);
+    assert_eq!(bill.min_due_paise, Some(10_000));
+}
+
+#[test]
+fn extract_due_ms_reads_full_year_past_24_char_window() {
+    let o = parse_outcome(
+        "Your credit card total due Rs 500. Payment due on September 25, 2026.",
+        "AD-MERIDNB-T",
+        1_700_000_000_000,
+    );
+    assert_eq!(o.kind, "card_bill");
+    assert_eq!(o.card_bill.unwrap().due_ms, Some(1_790_294_400_000));
+}
+
+#[test]
+fn comma_cutoff_requires_valid_month_first_date() {
+    let o = parse_outcome(
+        "Your credit card total due Rs 500. Due on Aug 32, 26, statement date noted.",
+        "AD-MERIDNB-T",
+        1_700_000_000_000,
+    );
+    assert_eq!(o.kind, "card_bill");
+    assert_eq!(o.card_bill.unwrap().due_ms, None);
+}
+
+#[test]
+fn semicolon_statement_date_does_not_veto_due_date() {
+    let o = parse_outcome(
+        "Your credit card total due Rs 500. Due on 25-Aug-2026; Statement date: 01-Aug-2026.",
+        "AD-MERIDNB-T",
+        1_700_000_000_000,
+    );
+    assert_eq!(o.kind, "card_bill");
+    assert_eq!(o.card_bill.unwrap().due_ms, Some(1_787_616_000_000));
+}
+
+#[test]
+fn card_bill_excludes_funding_instruction_bank() {
+    for sms in [
+        "Your HDFC credit card bill of Rs 5,000 is due on 25-Aug-2026. Pay from your Axis Bank account.",
+        "Pay from your Axis Bank account for your HDFC credit card bill of Rs 5,000. Due on 25-Aug-2026.",
+        "Your credit card bill of Rs 5,000 is due on 25-Aug-2026. Pay from your Axis Bank account.",
+    ] {
+        let o = parse_outcome(sms, "AD-HDFCBK-T", 1_700_000_000_000);
+        assert_eq!(o.kind, "card_bill", "{sms}");
+        assert_eq!(
+            o.card_bill.unwrap().bank_name.as_deref(),
+            Some("HDFC"),
+            "{sms}"
+        );
+    }
+}
+
+#[test]
+fn trailing_inr_mismatch_in_adjacent_fee_label_is_rejected() {
+    assert!(
+        parse_upi_notification(
+            "Debit failed for EMI Rs 21,400. Rs 590 debited. Bounce charge of 900 INR applied."
+        )
+        .is_none()
+    );
+    let p =
+        parsed("Debit failed for EMI Rs 21,400. Rs 590 debited. Bounce charge of 590 INR applied.");
+    assert_eq!(p.amount_paise, 59_000);
+    assert!(!p.is_income);
+}

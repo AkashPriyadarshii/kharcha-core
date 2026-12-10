@@ -474,11 +474,13 @@ pub(crate) fn is_bill_notice_only(text: &str) -> bool {
         .any(|v| has_unnegated_word(text, v));
     let has_merchant_anchor =
         text.contains(" at ") || text.contains(" to ") || text.contains(" from ");
+    let is_paid_min_payment = text.contains("minimum payment") && has_unnegated_word(text, "paid");
     // If it has a settled spend verb and a merchant anchor, it's likely a
     // spend alert that merely includes an outstanding/balance header; do not
     // treat as a bill-only notice (lets parser decide, which already guards
-    // balance/limit figures). Keep strong reminder cues as bill-only.
-    !(has_settled && has_merchant_anchor) || has_strong_bill_reminder(text)
+    // balance/limit figures). Paid minimum-payment confirmations also settle
+    // without an at/to/from anchor. Keep strong reminder cues as bill-only.
+    !(has_settled && (has_merchant_anchor || is_paid_min_payment)) || has_strong_bill_reminder(text)
 }
 
 fn spend_alert_with_bill_header(text: &str) -> bool {

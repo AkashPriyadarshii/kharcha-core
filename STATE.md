@@ -65,7 +65,7 @@ Release workflow change in this checkout: release notes are selected by tag, wit
 
 <!-- coderabbit-ai-generated-section:v1:5077e9b070d140bf1dd4dd81358e928322211720c105bb0049ee973e814af131 -->
 
-Card bill extraction uses the same card scope for the account mask and issuer as for the amount. Fallback skips known non-card bill groups and still recognizes the sender when the bill does not name an issuer.
+Card bill extraction tries the card-group scope first per field (total, minimum, due date, account mask, and issuer), and any missing field falls back independently to the non-card-excluded text. Fallback skips known non-card bill groups, excludes funding-instruction banks from issuer selection, and still recognizes the sender when the bill does not name an issuer.
 
 New in v0.2.0 (landed earlier):
 
@@ -108,7 +108,7 @@ Own-account transfer detection now checks ownership at the masked destination ac
 
 <!-- /coderabbit-ai-generated:v1 -->
 
-Pending (not claimed landed): structured `ParseOutcome`/K2-2; DB v7 + card-bill extraction (native B, blocked on the owner privacy decision re SMS evidence on booked transactions); fuzz CI proof (above); rebuild/sync consumer `.so` + regenerated Kotlin bindings as needed per FFI/behavior change; final device loop on user go.
+Pending (not claimed landed): consumer DB v7 + card-bill UI wiring in `kharcha` (blocked on the owner privacy decision re SMS evidence on booked transactions); fuzz CI proof (above); rebuild/sync consumer `.so` + regenerated Kotlin bindings as needed per FFI/behavior change; final device loop on user go. (`ParseOutcome`/K2-2 and `extract_card_bill` have landed in `kharcha-core`.)
 
 Better-than-parents bets shipped:
 - `engine::parse(sms, sender, ts)` — single entry, sender-aware dispatch shape
@@ -130,8 +130,8 @@ Better-than-parents bets shipped:
 
 ## Next up (needs "go" per slice)
 
-1. **Structured `ParseOutcome`/K2-2** — blocked on the owner privacy decision re SMS evidence on booked transactions; add corpus rows first (regression rule).
-2. **DB v7 + card-bill extraction (native B)** — same privacy-decision block as above; not landed in core or the consumer snapshot.
+1. **Structured `ParseOutcome`/K2-2 + card-bill extraction (core landed)** — `parse_outcome` (`src/outcome.rs`) and `extract_card_bill` (`src/parser.rs`) are landed in `kharcha-core` (`tests/k2_2_outcomes.rs`, `tests/k2_2_card_bill.rs`).
+2. **DB v7 + consumer card-bill wiring (native B)** — blocked on the owner privacy decision re SMS evidence on booked transactions; not landed in the consumer snapshot.
 3. **cargo-fuzz CI proof** — first GitHub `ubuntu-latest` CI run after owner-approved push (scaffold landed; WSL Ubuntu local cargo-fuzz regression PASS — nightly 1.102, clang 21, cargo-fuzz 0.13.2, `CARGO_BUILD_JOBS=2`, corpus replay exit 0, cov 8692; `.wslconfig` 2 GB/2 CPU/1 GB swap written, applies on next restart; CI still unverified until push).
 4. **FFI/bindings discipline** — after any FFI shape change: rebuild `.so` (arm64 + x86_64 as needed), regenerate Kotlin bindings with uniffi-bindgen 0.33.0, copy pair into kharcha module together. kharcha-core is a vendored sibling repo (hash-sync gated), not a git submodule.
 5. v1.x: bank backends behind `engine::parse` (specific-first dispatch, written fresh).
@@ -176,6 +176,6 @@ first). v1.x: multi-currency amounts (AED/SGD…), UPI Lite top-up transfer-type
 
 ## EMI bounce fee parsing
 
-The parser requires the fee label, settled verb, and amount to appear in one clause, in either verb/label order. It ignores the failed EMI clause and retains the fallback for unlabeled completed debits. The fallback requires completed wording that directly links the selected amount to the debit, so wording like “will be debited” does not book a fee.
+The parser requires the fee label, settled verb, and amount to appear in one clause, in either verb/label order, and does not mix fee details across unrelated clauses (`tests/parity.rs:272-280`). It ignores the failed EMI clause while retaining fallbacks for unlabeled completed debits (including `"has now been debited"`) and adjacent settled fee-label sentences whose stated amount (prefix or trailing currency) matches the debit. The fallback requires completed wording that directly links the selected amount to the debit, so wording like “will be debited” does not book a fee.
 
 <!-- /coderabbit-ai-generated:v1 -->

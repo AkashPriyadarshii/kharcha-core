@@ -67,11 +67,11 @@ macro_rules! static_re {
 // pass if profiling ever says parse is hot — it is per-message, it won't be.
 static_re!(
     AMOUNT_RE,
-    r"(?:₹|Rs\.?|INR)[ \t\n\x0B\f\r]*([0-9,]+(?:\.[0-9]{1,2})?)"
+    r"(?:₹|Rs\.?|INR\.?)[ \t\n\x0B\f\r]*([0-9,]+(?:\.[0-9]{1,2})?)"
 );
 static_re!(
     AMOUNT_TRAILING_RE,
-    r"([0-9,]+(?:\.[0-9]{1,2})?)[ \t\n\x0B\f\r]*(?:₹|Rs\.?|INR)"
+    r"([0-9,]+(?:\.[0-9]{1,2})?)[ \t\n\x0B\f\r]*(?:₹|Rs\.?|INR\.?)"
 );
 /// Recognizes an explicitly marked amount even when no payment can be booked.
 pub(crate) fn has_explicit_currency_amount(text: &str) -> bool {
@@ -186,7 +186,7 @@ static_re!(DEBITED_WORD_RE, r"\b(?:debited|charged)\b");
 static_re!(
     COMPLETED_DEBIT_GAP_RE,
     // Only allow wording that directly joins the amount to a completed verb.
-    r"\A(?:/-)?[ \t]*(?:(?:was|were|is|are|(?:has|have|had)[ \t]+been)[ \t]+)?(?:(?:successfully|already|just)[ \t]+)?\z"
+    r"\A(?:/-)?[ \t]*(?:(?:was|were|is|are|(?:has|have|had)[ \t]+(?:(?:successfully|already|just|now)[ \t]+)?been)[ \t]+)?(?:(?:successfully|already|just|now)[ \t]+)?\z"
 );
 static_re!(
     INFO_MERCHANT_RE,
@@ -314,7 +314,7 @@ static_re!(
 );
 static_re!(
     CARD_BILL_BARE_DATE_RE,
-    r"\A[0-9]{1,2}[-/][0-9]{1,2}[-/](?:[0-9]{4}|[0-9]{2})\b"
+    r"\A(?:[0-9]{1,2}[-/][0-9]{1,2}[-/](?:[0-9]{4}|[0-9]{2})|[0-9]{4}[-/][0-9]{1,2}[-/][0-9]{1,2})\b"
 );
 static_re!(
     CARD_BILL_DATE_TEXT_RE,
@@ -564,19 +564,33 @@ fn extract_due_ms(text: &str) -> Option<i64> {
             if is_explicit != explicit_tier {
                 continue;
             }
-            // Limit the window to 24 chars in the same clause. Only a comma
-            // inside a month-first date can stay in the window.
+            // Limit the window to 24 chars (extending past any trailing year
+            // digits) in the same clause. Only a comma inside a valid
+            // month-first date can stay in the window.
             let tail = &text[label_end..];
-            let end = tail.char_indices().nth(24).map_or(tail.len(), |(i, _)| i);
+            let mut end = tail.char_indices().nth(24).map_or(tail.len(), |(i, _)| i);
+            if end < tail.len() && tail[..end].ends_with(|c: char| c.is_ascii_digit()) {
+                while end < tail.len() && tail.as_bytes()[end].is_ascii_digit() {
+                    end += 1;
+                }
+            }
             let window = tail[..end].split(['.', ';']).next().unwrap_or_default();
             let comma_cutoff = window.match_indices(',').find(|&(comma, _)| {
                 !CARD_BILL_DATE_TEXT_REV_RE
                     .captures_iter(window)
                     .any(|caps| {
                         let date = caps.get_match();
+                        let valid_date = month_from_name(&caps[1])
+                            .and_then(|mo| {
+                                caps[2]
+                                    .parse::<i64>()
+                                    .ok()
+                                    .and_then(|d| date_to_utc_midnight_ms(d, mo, &caps[3]))
+                            })
+                            .is_some();
                         (date.start()..date.end()).contains(&comma)
                             && !prev_char_is_digit_or_dash(window, date.start())
-                            && month_from_name(&caps[1]).is_some()
+                            && valid_date
                     })
             });
             let window = comma_cutoff.map_or(window, |(comma, _)| &window[..comma]);
@@ -636,17 +650,18 @@ fn extract_due_ms(text: &str) -> Option<i64> {
                 let Some(ms) = ms else { continue };
                 let global_end = label_end + cand_end;
                 // A "statement date" that immediately labels this date
-                // (through a comma/semicolon) vetoes it; a sentence-ending
-                // period breaks the link, so a statement date in the next
-                // sentence leaves the due date intact.
-                let lookahead: String = text[global_end..].chars().take(24).collect();
+                // (through a comma) vetoes it; a sentence-ending period or
+                // semicolon breaks the link, so a statement date in the next
+                // clause/sentence leaves the due date intact.
+                let lookahead_raw: String = text[global_end..].chars().take(24).collect();
+                let lookahead = lookahead_raw.split(['.', ';']).next().unwrap_or_default();
                 let normalized = lookahead
                     .to_lowercase()
                     .split_whitespace()
                     .collect::<Vec<_>>()
                     .join(" ");
                 let normalized =
-                    normalized.trim_start_matches(|c: char| c.is_whitespace() || ",;:".contains(c));
+                    normalized.trim_start_matches(|c: char| c.is_whitespace() || ",:".contains(c));
                 if let Some(rest) = normalized
                     .strip_prefix("statement date")
                     .filter(|rest| !rest.starts_with(|c: char| c.is_alphanumeric() || c == '_'))
@@ -1240,12 +1255,37 @@ fn card_bill_scoped_texts(text: &str) -> (Option<String>, String) {
     (scoped, fallback_text)
 }
 
+fn is_funding_bank_prefix(prefix: &str) -> bool {
+    static FUNDING_PREFIX_RE: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(concat!(
+            r"(?i:\b(?:pay|paid|debit|debited|transfer|auto-?debit)",
+            r"[ \t\n\x0B\f\r]+(?:from|via|using|through)",
+            r"(?:[ \t\n\x0B\f\r]+(?:your|any|a|the|savings|current|bank|a/c|account))*",
+            r"[ \t\n\x0B\f\r]*$)",
+        ))
+        .expect("static funding prefix pattern")
+    });
+    FUNDING_PREFIX_RE.is_match(prefix)
+}
+
+fn card_bill_bank_name(text: &str) -> Option<String> {
+    for m in BANK_NAME_RE.find_iter(text) {
+        let sent_start = text[..m.start()]
+            .rfind(['.', ';', '!', '?', '\n'])
+            .map_or(0, |i| i + 1);
+        if is_funding_bank_prefix(&text[sent_start..m.start()]) {
+            continue;
+        }
+        return Some(m.as_str().to_string());
+    }
+    None
+}
+
 /// §2 extraction for a message already classified `card_bill` by the outcome
 /// layer (parse-first has already booked any spend-with-bill-header, so
 /// booked spends never reach here). Every field is independently anchored;
 /// absent anchors stay None.
 pub(crate) fn extract_card_bill(text: &str, sender: &str) -> CardBillExtract {
-    let group1 = |re: &Regex, t: &str| captures(re, t).and_then(|c| group(&c, 1));
     let (scoped_text, fallback_text) = card_bill_scoped_texts(text);
     let (s_total, s_min, s_due) = scoped_text
         .as_deref()
@@ -1272,8 +1312,8 @@ pub(crate) fn extract_card_bill(text: &str, sender: &str) -> CardBillExtract {
         .or_else(|| card_bill_mask(&fallback_text));
     let bank_name = scoped_text
         .as_deref()
-        .and_then(|t| group1(&BANK_NAME_RE, t))
-        .or_else(|| group1(&BANK_NAME_RE, &fallback_text))
+        .and_then(card_bill_bank_name)
+        .or_else(|| card_bill_bank_name(&fallback_text))
         .or_else(|| bank_name_from_sender(sender));
     CardBillExtract {
         total_due_paise,
@@ -1592,10 +1632,11 @@ fn find_amount_settled_charge_after<'a>(
             let Some(debit_paise) = parse_amount_paise(Some(&raw.replace(',', ""))) else {
                 continue;
             };
-            if AMOUNT_RE
+            let mismatch = AMOUNT_RE
                 .captures_iter(next)
-                .any(|fee| parse_amount_paise(Some(&fee[1].replace(',', ""))) != Some(debit_paise))
-            {
+                .chain(AMOUNT_TRAILING_RE.captures_iter(next))
+                .any(|fee| parse_amount_paise(Some(&fee[1].replace(',', ""))) != Some(debit_paise));
+            if mismatch {
                 continue;
             }
         }
