@@ -670,6 +670,7 @@ pub(crate) fn is_upcoming_notice(lc: &str) -> bool {
         "upcoming auto-pay",
         "upcoming debit",
         "upcoming mandate",
+        "first debit on",
         "mandate reminder",
         "mandate created",
         "mandate paused",
