@@ -1,7 +1,9 @@
 //! Parity harness: every case from kharcha `test/upi_parser_test.dart`,
 //! asserted in paise. A port without a row here is not done.
 
-use kharcha_core::{ParsedPayment, encode_inbox_line, is_non_transaction, parse_upi_notification};
+use kharcha_core::{
+    ParsedPayment, encode_inbox_line, is_non_transaction, parse_outcome, parse_upi_notification,
+};
 
 #[test]
 fn release_notes_select_exact_tag() {
@@ -876,6 +878,17 @@ fn modern_indian_banks_benchmark_corpus() {
     assert_eq!(p_plus91.merchant, "9876543210");
     let p_91 = parsed("Paid ₹350 to 919876543210@paytm using UPI. Ref 222233334444");
     assert_eq!(p_91.merchant, "9876543210");
+}
+
+#[test]
+fn first_debit_notice_is_upcoming_without_payment() {
+    let outcome = parse_outcome(
+        "Auto-debit instruction registered for Rs 699 towards FitPro Gym. First debit on 03-Jan-27 from card ending 2211. No payment has been taken yet.",
+        "VM-HDFCBK",
+        0,
+    );
+    assert!(outcome.payment.is_none());
+    assert_eq!(outcome.kind, "upcoming");
 }
 
 #[test]

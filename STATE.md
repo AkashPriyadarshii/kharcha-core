@@ -16,9 +16,11 @@
 
 <!-- coderabbit-ai-generated:v1 -->
 
-<!-- coderabbit-ai-generated-section:v1:0d3e6138a45d5cebf2a61d42e73a0c6794e2d1a08e57f6ae303823dcc4d6eb16 -->
+<!-- coderabbit-ai-generated-section:v1:ef3d06ee5adf8e58a1483e7da861ef81fa853c79ccfe402d01ee7325a082c4bd -->
 
 Bill headers can accompany a settled charge. Future payment wording such as “will be charged” still prevents booking.
+
+First debit notices are classified as upcoming and do not produce a payment.
 
 <!-- /coderabbit-ai-generated:v1 -->
 
