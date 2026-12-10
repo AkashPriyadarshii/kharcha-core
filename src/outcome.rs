@@ -10,7 +10,8 @@ use crate::non_transaction::{
     is_upcoming_notice, strip_strong_promo_sentences,
 };
 use crate::parser::{
-    ParseSignals, extract_card_bill, has_card_context, parse_upi_notification_detailed,
+    ParseSignals, extract_card_bill, has_card_context, has_explicit_currency_amount,
+    parse_upi_notification_detailed,
 };
 
 /// Structured outcome of one capture. `kind` is a closed set:
@@ -104,41 +105,6 @@ fn evidence_snippet(text: &str) -> Option<String> {
     Some(collapsed.chars().take(MAX_SNIPPET_CHARS).collect())
 }
 
-/// Financial-looking but unparsed: a currency amount is present, the text
-/// is not rejected as a non-transaction, yet the parser booked nothing
-/// (e.g. an amount with no payment verb).
-fn has_currency_amount(text: &str) -> bool {
-    // Char-wise scan (byte indexing would panic on multibyte ₹): a currency
-    // marker (₹ / Rs / INR) at a word boundary, optional `.`/spaces, then a
-    // digit. Bare numbers never count — every real amount shape is marked.
-    let chars: Vec<char> = text.to_lowercase().chars().collect();
-    for i in 0..chars.len() {
-        if i > 0 && chars[i - 1].is_alphanumeric() {
-            continue;
-        }
-        let end = if chars[i] == '₹' {
-            i + 1
-        } else if chars[i] == 'r' && chars.get(i + 1) == Some(&'s') {
-            i + 2
-        } else if chars[i] == 'i'
-            && chars.get(i + 1) == Some(&'n')
-            && chars.get(i + 2) == Some(&'r')
-        {
-            i + 3
-        } else {
-            continue;
-        };
-        let mut j = end;
-        while chars.get(j).is_some_and(|c| *c == ' ' || *c == '.') {
-            j += 1;
-        }
-        if chars.get(j).is_some_and(|c| c.is_ascii_digit()) {
-            return true;
-        }
-    }
-    false
-}
-
 /// Classifies one capture. Order is load-bearing (memo §1b): oversize /
 /// promo-sender short-circuit; a successful parse books debit/credit
 /// (parse-first preserves spend-with-bill-header); only then are rejects
@@ -224,13 +190,13 @@ pub fn parse_outcome(sms_body: &str, sender: &str, timestamp_ms: i64) -> ParseOu
     }
     // Bill notice without card context (electricity/loan/gas/...): a
     // financial amount we deliberately do not extract as a card bill.
-    if bill_notice && has_currency_amount(sms_body) {
+    if bill_notice && has_explicit_currency_amount(sms_body) {
         return bare("financial_unparsed", 0.5, vec!["unparsed_financial"]);
     }
     if is_non_transaction(sms_body) {
         return bare("non_financial", 1.0, vec!["non_transaction"]);
     }
-    if has_currency_amount(sms_body) {
+    if has_explicit_currency_amount(sms_body) {
         return bare("financial_unparsed", 0.5, vec!["unparsed_financial"]);
     }
     bare("non_financial", 1.0, vec!["non_financial"])

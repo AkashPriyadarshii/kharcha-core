@@ -6,7 +6,7 @@
 
 <!-- coderabbit-ai-generated:v1 -->
 
-<!-- coderabbit-ai-generated-section:v1:f066744161d6659733d4f51332fa15942d062f224ae090c8b95b44cd30b06871 -->
+<!-- coderabbit-ai-generated-section:v1:8fcfcd370fd550e4e9f44289dc5abc094cde167e1109720d59818c11f1037682 -->
 
 ## Current status
 
@@ -14,17 +14,29 @@
 
 - Hold handling recognises completed paid clauses in authorisation alerts. Prospective or negated paid wording still leaves the hold in place.
 
+- Card bill amount labels reject bare numeric dates while still accepting anchored bare amounts.
+
 <!-- /coderabbit-ai-generated:v1 -->
 
 <!-- coderabbit-ai-generated:v1 -->
 
-<!-- coderabbit-ai-generated-section:v1:0d3e6138a45d5cebf2a61d42e73a0c6794e2d1a08e57f6ae303823dcc4d6eb16 -->
+<!-- coderabbit-ai-generated-section:v1:ef3d06ee5adf8e58a1483e7da861ef81fa853c79ccfe402d01ee7325a082c4bd -->
 
 Bill headers can accompany a settled charge. Future payment wording such as “will be charged” still prevents booking.
 
+First debit notices are classified as upcoming and do not produce a payment.
+
 <!-- /coderabbit-ai-generated:v1 -->
 
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:dbd0b9f75e053c76fb6ba6eabc35fe176b1d28b074326083666e84a0c211d496 -->
+
 - Beneficiary account or name details no longer block incoming credits; send-side delivery reports with “credited to the beneficiary” still reject.
+
+- Unbooked captures recognize currency markers before or after an amount. Bare numbers do not trigger `financial_unparsed`.
+
+<!-- /coderabbit-ai-generated:v1 -->
 
 <!-- coderabbit-ai-generated:v1 -->
 
@@ -44,7 +56,15 @@ Release workflow change in this checkout: release notes are selected by tag, wit
 
 <!-- /coderabbit-ai-generated:v1 -->
 
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:5077e9b070d140bf1dd4dd81358e928322211720c105bb0049ee973e814af131 -->
+
+Card bill extraction uses the same card scope for the account mask and issuer as for the amount. Fallback skips known non-card bill groups and still recognizes the sender when the bill does not name an issuer.
+
 New in v0.2.0 (landed earlier):
+
+<!-- /coderabbit-ai-generated:v1 -->
 - `src/dlt.rs`: Layer 0 TRAI DLT gate (`-P` promotional dropped; `-T`, `-S`, `-G` allowed) + `is_known_bank_sender`
 - `src/rules.rs`: priority-ordered smart rules engine (`Contains`, `StartsWith`, `Exact`)
 - `src/recurring.rs`: Weekly/Monthly/Yearly subscription cadence detector

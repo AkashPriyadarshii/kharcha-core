@@ -73,6 +73,25 @@ static_re!(
     AMOUNT_TRAILING_RE,
     r"([0-9,]+(?:\.[0-9]{1,2})?)[ \t\n\x0B\f\r]*(?:₹|Rs\.?|INR)"
 );
+/// Recognizes an explicitly marked amount even when no payment can be booked.
+pub(crate) fn has_explicit_currency_amount(text: &str) -> bool {
+    // Require a digit and keep currency abbreviations out of ordinary words.
+    AMOUNT_RE.find_iter(text).any(|m| {
+        m.as_str().bytes().any(|b| b.is_ascii_digit())
+            && !text[..m.start()]
+                .chars()
+                .next_back()
+                .is_some_and(char::is_alphanumeric)
+    }) || AMOUNT_TRAILING_RE.find_iter(text).any(|m| {
+        m.as_str().bytes().any(|b| b.is_ascii_digit())
+            && (m.as_str().ends_with('.')
+                || !text[m.end()..]
+                    .chars()
+                    .next()
+                    .is_some_and(char::is_alphanumeric))
+    })
+}
+
 static_re!(
     CONTEXTUAL_AMOUNT_RE,
     r"(?:debited (?:by|for)|credited (?:with|by)|spent|paid|amount of|txn of|transfer of)[ \t\n\x0B\f\r]+((?:INR|Rs\.?|₹)?[ \t\n\x0B\f\r]*([0-9,]+(?:\.[0-9]{1,2})?))"
@@ -289,6 +308,10 @@ static_re!(
     r"\b([0-9]{1,2})[-/]([0-9]{1,2})[-/]([0-9]{4}|[0-9]{2})\b"
 );
 static_re!(
+    CARD_BILL_BARE_DATE_RE,
+    r"\A[0-9]{1,2}[-/][0-9]{1,2}[-/](?:[0-9]{4}|[0-9]{2})\b"
+);
+static_re!(
     CARD_BILL_DATE_TEXT_RE,
     r"\b([0-9]{1,2})(?:st|nd|rd|th)?[ \t\-]+([A-Za-z]{3,9})[ \t\-]+([0-9]{4}|[0-9]{2})\b"
 );
@@ -467,7 +490,10 @@ fn amount_candidate(
     if text[end..].starts_with(|c: char| c.is_alphabetic()) {
         return None;
     }
-    if bare && bare_follow_is_month(&text[end..]) {
+    if bare
+        && (bare_follow_is_month(&text[end..])
+            || CARD_BILL_BARE_DATE_RE.is_match(&text[digits.start()..]))
+    {
         return None;
     }
     parse_amount_paise(Some(&digits.as_str().replace(',', "")))
@@ -1215,8 +1241,15 @@ pub(crate) fn extract_card_bill(text: &str, sender: &str) -> CardBillExtract {
     {
         min_due_paise = None;
     }
-    let account_mask = card_bill_mask(text);
-    let bank_name = group1(&BANK_NAME_RE, text).or_else(|| bank_name_from_sender(sender));
+    let account_mask = scoped_text
+        .as_deref()
+        .and_then(card_bill_mask)
+        .or_else(|| card_bill_mask(&fallback_text));
+    let bank_name = scoped_text
+        .as_deref()
+        .and_then(|t| group1(&BANK_NAME_RE, t))
+        .or_else(|| group1(&BANK_NAME_RE, &fallback_text))
+        .or_else(|| bank_name_from_sender(sender));
     CardBillExtract {
         total_due_paise,
         min_due_paise,

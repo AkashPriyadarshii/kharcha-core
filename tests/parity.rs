@@ -1,7 +1,50 @@
 //! Parity harness: every case from kharcha `test/upi_parser_test.dart`,
 //! asserted in paise. A port without a row here is not done.
 
-use kharcha_core::{ParsedPayment, encode_inbox_line, is_non_transaction, parse_upi_notification};
+use kharcha_core::{
+    ParsedPayment, encode_inbox_line, is_non_transaction, parse_outcome, parse_upi_notification,
+};
+
+#[test]
+fn card_bill_identity_uses_card_scope_and_filtered_fallback() {
+    for (sms, mask, bank) in [
+        (
+            "Axis. Card ending 1122. HDFC loan bill amount is Rs 1,450. A/c XX1234. \
+             Your SBI credit card ending 4410 has total due Rs 999.",
+            Some("4410"),
+            Some("SBI"),
+        ),
+        (
+            "HDFC loan bill amount is Rs 1,450. A/c XX1234. \
+             Your credit card total due is Rs 999.",
+            None,
+            Some("ICICI"),
+        ),
+        (
+            "Card ending 1122. HDFC loan bill amount is Rs 1,450. A/c XX1234. \
+             Your SBI credit card total due is Rs 999.",
+            Some("1122"),
+            Some("SBI"),
+        ),
+        (
+            "Axis. HDFC loan bill amount is Rs 1,450. A/c XX1234. \
+             Your credit card ending 4410 has total due Rs 999.",
+            Some("4410"),
+            Some("Axis"),
+        ),
+    ] {
+        let outcome = kharcha_core::parse_outcome(sms, "AD-ICICIB-T", 1_787_616_000_000);
+        let bill = outcome
+            .card_bill
+            .unwrap_or_else(|| panic!("expected card bill: {sms}"));
+        assert_eq!(bill.total_due_paise, Some(99_900), "{sms}");
+        assert_eq!(
+            (bill.account_mask.as_deref(), bill.bank_name.as_deref()),
+            (mask, bank),
+            "{sms}",
+        );
+    }
+}
 
 #[test]
 fn release_notes_select_exact_tag() {
@@ -42,6 +85,22 @@ fn release_notes_select_exact_tag() {
 
 fn parsed(text: &str) -> ParsedPayment {
     parse_upi_notification(text).unwrap_or_else(|| panic!("expected payment: {text}"))
+}
+
+#[test]
+fn unbooked_balance_snapshot_requires_an_explicit_currency() {
+    for (sms, kind) in [
+        ("Balance snapshot: 500 INR.", "financial_unparsed"),
+        ("Balance snapshot: Rs. 500.", "financial_unparsed"),
+        ("Balance snapshot: 500.", "non_financial"),
+        ("Balance snapshot: 500 RSVPs.", "non_financial"),
+        ("Snapshot every 2 hours 500 votes.", "non_financial"),
+        ("Balance snapshot: , INR.", "non_financial"),
+    ] {
+        let outcome = kharcha_core::parse_outcome(sms, "", 0);
+        assert_eq!(outcome.kind, kind, "{sms}");
+        assert!(outcome.payment.is_none(), "{sms}");
+    }
 }
 
 #[test]
@@ -903,6 +962,17 @@ fn modern_indian_banks_benchmark_corpus() {
 }
 
 #[test]
+fn first_debit_notice_is_upcoming_without_payment() {
+    let outcome = parse_outcome(
+        "Auto-debit instruction registered for Rs 699 towards FitPro Gym. First debit on 03-Jan-27 from card ending 2211. No payment has been taken yet.",
+        "VM-HDFCBK",
+        0,
+    );
+    assert!(outcome.payment.is_none());
+    assert_eq!(outcome.kind, "upcoming");
+}
+
+#[test]
 fn mandate_autopay_debit_is_real_payment() {
     let p =
         parsed("Rs 1,999 debited for mandate towards Netflix via autopay. UPI Ref 123456789012");
@@ -1121,4 +1191,25 @@ fn transfer_requires_destination_ownership() {
     assert!(!p.is_income);
     assert_eq!(p.payment_method.as_deref(), Some("TRANSFER"));
     assert_eq!(p.note.as_deref(), Some("from 1111 to 2222"));
+}
+
+#[test]
+fn card_bill_dates_do_not_fill_anchored_amounts() {
+    for (token, expected) in [
+        ("25/08/2026", None),
+        ("25-08-26", None),
+        ("25 Aug 2026", None),
+        ("4500", Some(450_000)),
+        ("4500/-", Some(450_000)),
+    ] {
+        let body = format!(
+            "Your credit card total due: {token}. Minimum due: {token}. Due date: 25/08/2026."
+        );
+        let outcome = kharcha_core::parse_outcome(&body, "AD-MERIDNB-T", 1_700_000_000_000);
+        assert_eq!(outcome.kind, "card_bill", "{body}");
+        let bill = outcome.card_bill.expect("card bill");
+        assert_eq!(bill.total_due_paise, expected, "{token}");
+        assert_eq!(bill.min_due_paise, expected, "{token}");
+        assert_eq!(bill.due_ms, Some(1_787_616_000_000), "{token}");
+    }
 }
