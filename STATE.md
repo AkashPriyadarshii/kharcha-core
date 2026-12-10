@@ -30,6 +30,14 @@ New in v0.2.0 (landed earlier):
 - `src/recurring.rs`: Weekly/Monthly/Yearly subscription cadence detector
 - `src/non_transaction.rs`: NPCI 24h-prior UPI AutoPay Pre-Debit Notification (PDN) & mandate lifecycle guard
 
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:aa944a6ddd3c5af22750e86b596ed55e3bd1a6f401099b6f0cada8a6d2a01c7e -->
+
+Working-tree update: parity corpus covers own-account transfer classification, direction, notes, and mask boundaries.
+
+<!-- /coderabbit-ai-generated:v1 -->
+
 Recent landed work (local, measured):
 - **K1 regex migration (complete):** `fancy-regex` removed; `regex = "1"` (lock 1.13.2). Lookaround rewrites in parser keep corpus behavior; `tests/timing_probes.rs` added.
 - **K2-1 money-truth:** exact paise/money-truth hardening in parser/engine paths (landed in working history).

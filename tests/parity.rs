@@ -202,6 +202,70 @@ fn sbi_transfer() {
 }
 
 #[test]
+fn own_account_transfers_are_expense_side() {
+    // Explicit self transfer, even when the message also says UPI.
+    let self_transfer = parsed(
+        "Rs 7,500 transferred from A/c XX1111 to A/c XX2222 via UPI. Self transfer. Ref 667788990011",
+    );
+    assert_eq!(self_transfer.amount_paise, 750_000);
+    assert!(!self_transfer.is_income);
+    assert_eq!(self_transfer.payment_method.as_deref(), Some("TRANSFER"));
+    assert_eq!(self_transfer.note.as_deref(), Some("from 1111 to 2222"));
+
+    // The credit wording would normally make this income.
+    let own_account = parsed(
+        "INR 7,500 debited from A/c XX1111 and credited to A/c XX2222 towards own account transfer. Ref 667788990012",
+    );
+    assert_eq!(own_account.amount_paise, 750_000);
+    assert!(!own_account.is_income);
+    assert_eq!(own_account.payment_method.as_deref(), Some("TRANSFER"));
+    assert_eq!(own_account.note.as_deref(), Some("from 1111 to 2222"));
+
+    // Account types and from/to wording also identify a transfer.
+    let savings_to_current = parsed(
+        "Rs 2,000 transferred from your savings A/c XX3333 to your current A/c XX4444. Ref 667788990015",
+    );
+    assert_eq!(savings_to_current.amount_paise, 200_000);
+    assert!(!savings_to_current.is_income);
+    assert_eq!(
+        savings_to_current.payment_method.as_deref(),
+        Some("TRANSFER")
+    );
+    assert_eq!(
+        savings_to_current.note.as_deref(),
+        Some("from 3333 to 4444")
+    );
+}
+
+#[test]
+fn own_transfer_requires_distinct_masks_and_own_wording() {
+    // One mask, or the same mask twice, leaves a credit as income.
+    let one_mask =
+        parsed("Rs 1,500 credited to A/c XX1111 towards own account transfer. Ref 667788990016");
+    assert_eq!(one_mask.amount_paise, 150_000);
+    assert!(one_mask.is_income);
+    assert_eq!(one_mask.payment_method, None);
+    assert_eq!(one_mask.note, None);
+
+    let repeated_mask = parsed(
+        "Rs 1,500 debited from A/c XX1111 and credited to A/c XX1111 towards own account transfer. Ref 667788990014",
+    );
+    assert_eq!(repeated_mask.amount_paise, 150_000);
+    assert!(repeated_mask.is_income);
+    assert_eq!(repeated_mask.payment_method, None);
+    assert_eq!(repeated_mask.note, None);
+
+    // Two distinct masks alone do not make a payment to a person a transfer.
+    let person = parsed(
+        "Rs 4,000 transferred from your A/c XX1111 to your friend's A/c XX2222. Ref 667788990013",
+    );
+    assert_eq!(person.amount_paise, 400_000);
+    assert!(!person.is_income);
+    assert_eq!(person.payment_method, None);
+    assert_eq!(person.note, None);
+}
+
+#[test]
 fn axis_card_spend() {
     let p = parsed(
         "Axis Bank: INR 750.00 spent on your Credit Card XX9900 at PVR CINEMAS on 23-Aug-26",
