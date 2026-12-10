@@ -81,6 +81,45 @@ fn bank_debit_message() {
 }
 
 #[test]
+fn own_transfer_note_requires_explicit_account_roles() {
+    for (message, expected_note) in [
+        (
+            "Rs 7,500 transferred from your savings A/c XX1111 to your current A/c XX2222.",
+            Some("from 1111 to 2222"),
+        ),
+        (
+            "Rs 7,500 credited TO A/c XX2222 and debited FROM A/c XX1111. Own account transfer.",
+            Some("from 1111 to 2222"),
+        ),
+        (
+            "A/c XX2222: Rs 7,500 transferred from A/c XX1111 to A/c XX2222. Self transfer.",
+            Some("from 1111 to 2222"),
+        ),
+        (
+            "Rs 7,500 transferred between A/c XX1111 and A/c XX2222. Self transfer.",
+            None,
+        ),
+        (
+            "Rs 7,500 transferred from A/c XX1111; A/c XX2222 listed for reference. Self transfer.",
+            None,
+        ),
+        (
+            "Rs 7,500 transferred from A/c XX1111 or A/c XX3333 to A/c XX2222. Self transfer.",
+            None,
+        ),
+        (
+            "Rs 7,500 transferred from A/c XX1111 to A/c XX2222 or from A/c XX2222 to A/c XX1111. Self transfer.",
+            None,
+        ),
+    ] {
+        let p = parsed(message);
+        assert_eq!(p.payment_method.as_deref(), Some("TRANSFER"), "{message}");
+        assert!(!p.is_income, "{message}");
+        assert_eq!(p.note.as_deref(), expected_note, "{message}");
+    }
+}
+
+#[test]
 fn failed_emi_requires_a_completed_fee_debit() {
     for text in [
         "Debit failed for EMI of Rs 21,400. Fee of Rs 590 will be debited. Ref 123456789012",

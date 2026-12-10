@@ -163,6 +163,10 @@ static_re!(
     )
 );
 static_re!(
+    TRANSFER_ROLE_RE,
+    r"\b(from|to)[ \t\n\x0B\f\r]+(?:(?:your|own|savings|current|bank)[ \t\n\x0B\f\r]+)*\z"
+);
+static_re!(
     CARD_MASK_RE,
     r"(?:credit card|rupay card|rupay cc|rupay|credit line|credit line on upi)[ \t\n\x0B\f\r]+(?:a/c[ \t\n\x0B\f\r]+)?(?:ending[ \t\n\x0B\f\r]+)?(?:[xX*•●\-]*)([0-9]{3,6})\b"
 );
@@ -465,6 +469,31 @@ fn prefix_of(s: &str, end: usize) -> &str {
 }
 fn span_of(s: &str, from: usize, to: usize) -> &str {
     s.get(from..to).unwrap_or("")
+}
+
+fn transfer_note(text: &str) -> Option<String> {
+    let (mut from, mut to) = (None, None);
+    let mut previous_end = 0;
+    for caps in ACCOUNT_MASK_RE.captures_iter(text) {
+        let account = caps.get(0)?;
+        let prefix = span_of(text, previous_end, account.start());
+        previous_end = account.end();
+        let Some(role) = captures(&TRANSFER_ROLE_RE, prefix).and_then(|c| c.get(1)) else {
+            continue;
+        };
+        let slot = if role.as_str().eq_ignore_ascii_case("from") {
+            &mut from
+        } else {
+            &mut to
+        };
+        let mask = caps.get(1)?.as_str();
+        if slot.is_some_and(|previous| previous != mask) {
+            return None;
+        }
+        *slot = Some(mask);
+    }
+    let (from, to) = (from?, to?);
+    (from != to).then(|| format!("from {from} to {to}"))
 }
 
 fn capitalize_first(lower: &str) -> String {
@@ -945,11 +974,9 @@ pub fn parse_upi_notification(text: &str) -> Option<ParsedPayment> {
         payment_method = Some("UPI_CIRCLE".to_string());
     } else if is_own_transfer {
         payment_method = Some("TRANSFER".to_string());
-        if distinct_masks.len() >= 2 {
-            note = Some(format!(
-                "from {} to {}",
-                distinct_masks[0], distinct_masks[1]
-            ));
+        // Extra distinct masks can indicate multiple candidates for a leg.
+        if distinct_masks.len() == 2 {
+            note = transfer_note(clean);
         }
     } else if !is_income && is_investment_wording(&lower) {
         // Investment wording outranks plain expense (and UPI/card channels);

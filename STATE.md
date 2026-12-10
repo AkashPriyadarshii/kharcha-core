@@ -51,9 +51,11 @@ Recent landed work (local, measured):
 
 <!-- coderabbit-ai-generated:v1 -->
 
-<!-- coderabbit-ai-generated-section:v1:43ae361fbcfa0d2d046c85789cddabc0093afbff9a56d80637a34f3ef0dfe0da -->
+<!-- coderabbit-ai-generated-section:v1:1e598a5b3aeac330f65b52b6ddbd628dfdf2bdffa1aedcd8d05fda92f291a591 -->
 
 Working tree: the failed EMI exception requires a completed debit in the fee clause. Future fee notices remain unbooked.
+
+Working tree: directional own-account transfer notes require explicit, unambiguous source and destination account references.
 
 <!-- /coderabbit-ai-generated:v1 -->
 
