@@ -112,6 +112,21 @@ fn gpay_debit() {
 }
 
 #[test]
+fn evidence_snippet_checks_secret_context_before_and_after_normalization() {
+    let sender = "AD-HDFCBK-T";
+    let timestamp = 1_700_000_000_000;
+    for context in ["CV\u{0000}V", "x\u{0000}CVV"] {
+        let body = format!("Paid Rs 200 to Swiggy using UPI. {context}. Ref 123456789012");
+        let payment = kharcha_core::parse(&body, sender, timestamp).expect("legacy booking");
+        let outcome = kharcha_core::parse_outcome(&body, sender, timestamp);
+
+        assert_eq!(outcome.payment, Some(payment));
+        assert_eq!(outcome.evidence_snippet, None, "{context:?}");
+        assert_eq!(outcome.info_reasons, ["secret_context"]);
+    }
+}
+
+#[test]
 fn authorised_payment_with_completed_paid_clause_is_an_expense() {
     for sms in [
         "Rs 500 authorised and paid to Fernkart. Ref 123456789012",
@@ -278,6 +293,34 @@ fn failed_emi_requires_a_completed_fee_debit() {
         ));
         assert_eq!(p.amount_paise, 59000);
         assert!(!p.is_income);
+    }
+}
+
+#[test]
+fn failed_emi_fee_fallback_binds_the_completed_debit_to_its_amount() {
+    for debits in [
+        "Rs 900 will be debited and Rs 590 debited",
+        "Rs 900 will be debited, Rs 590 was charged",
+        "Rs 590 debited",
+    ] {
+        let p = parsed(&format!(
+            "Debit failed for EMI of Rs 21,400. {debits}. Bounce charge applied."
+        ));
+        assert_eq!(p.amount_paise, 59000, "{debits}");
+        assert!(!p.is_income, "{debits}");
+    }
+
+    let before = parsed(
+        "Rs 590 debited. Rs 900 shall be debited. EMI of Rs 21,400 couldn't be debited. Fee applicable.",
+    );
+    assert_eq!(before.amount_paise, 59000);
+    assert!(!before.is_income);
+
+    for text in [
+        "Debit failed for EMI of Rs 21,400. Rs 900 is applicable and your account was debited. Bounce charge applied.",
+        "Rs 900 shall be debited. EMI of Rs 21,400 couldn't be debited. Fee applicable.",
+    ] {
+        assert!(parse_upi_notification(text).is_none(), "{text}");
     }
 }
 
@@ -492,6 +535,7 @@ fn spam_rejections() {
         "Your Vi pack validity ending today. Plz recharge with 299 immediately.",
         "Reminder: Electricity bill of Rs 1,450 is due on 30-Aug. Pay now to avoid disconnection.",
         "Your Credit Card bill of INR 12,500.00 is generated. Due date: 15-SEP-26.",
+        "Your credit card payment due 25-Aug-2026 Rs 1,000.",
         "Payment reminder: Rs 599 is due for your broadband account.",
         "OTP for transaction of INR 450.00 at Zomato is 928301. Do not share OTP with anyone.",
         "Your verification code for payment of Rs 1,000 is 445566.",

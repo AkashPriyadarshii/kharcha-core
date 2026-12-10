@@ -6,21 +6,22 @@
 
 <!-- coderabbit-ai-generated:v1 -->
 
-<!-- coderabbit-ai-generated-section:v1:f522aa77a5e009950ee0f3db2336de3af05c8c4370926eb035c19bd72e8857e4 -->
+<!-- coderabbit-ai-generated-section:v1:ee60345bd98bb31875cc5b0ac357f120111216ae2e3c3fa149ec10b7dd0ac354 -->
 
 ## Current status
 
 - Hold handling recognises completed paid clauses in authorisation alerts. Prospective or negated paid wording still leaves the hold in place.
 
 - Card bill amount labels reject bare numeric dates while still accepting anchored bare amounts.
+- Evidence snippets are suppressed when secret context appears in either the original body or the normalized text.
 
 <!-- /coderabbit-ai-generated:v1 -->
 
 <!-- coderabbit-ai-generated:v1 -->
 
-<!-- coderabbit-ai-generated-section:v1:ef3d06ee5adf8e58a1483e7da861ef81fa853c79ccfe402d01ee7325a082c4bd -->
+<!-- coderabbit-ai-generated-section:v1:f12424c354d888aca25666aed5f781fa1f137ebeede0cc1a6606ee9251ddbc87 -->
 
-Bill headers can accompany a settled charge. Future payment wording such as “will be charged” still prevents booking.
+Bill headers can accompany a settled charge. Future payment wording such as “will be charged” still prevents booking. Standalone card bill notices with labels such as “payment due” or “minimum payable” reach bill extraction without booking a debit.
 
 First debit notices are classified as upcoming and do not produce a payment.
 
@@ -165,6 +166,10 @@ first). v1.x: multi-currency amounts (AED/SGD…), UPI Lite top-up transfer-type
 
 <!-- coderabbit-ai-generated:v1 -->
 
+<!-- coderabbit-ai-generated-section:v1:682b3bad6bfce9f8b7560009a298f46cd3b3544a95e50dba326ef414297e7b98 -->
+
 ## EMI bounce fee parsing
 
-The parser requires the fee label, settled verb, and amount to appear in one clause, in either verb/label order. It ignores the failed EMI clause and retains the fallback for unlabeled completed debits.
+The parser requires the fee label, settled verb, and amount to appear in one clause, in either verb/label order. It ignores the failed EMI clause and retains the fallback for unlabeled completed debits. The fallback requires completed wording that directly links the selected amount to the debit, so wording like “will be debited” does not book a fee.
+
+<!-- /coderabbit-ai-generated:v1 -->

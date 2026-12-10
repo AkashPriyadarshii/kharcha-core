@@ -550,6 +550,35 @@ fn payment_due_date_then_amount_is_total_d3() {
 }
 
 #[test]
+fn standalone_payment_due_date_then_amount_reaches_card_bill() {
+    let x = bill("Your credit card payment due 25-Aug-2026 Rs 1,000.");
+    assert_eq!(x.total_due_paise, Some(100_000));
+    assert_eq!(x.min_due_paise, None);
+    assert_eq!(x.due_ms, Some(1_787_616_000_000));
+}
+
+#[test]
+fn standalone_extractor_amount_labels_reach_card_bill() {
+    for label in [
+        "minimum payable",
+        "min\tpayable",
+        "minimum payment",
+        "payment of at least",
+        "pay at least",
+    ] {
+        let x = bill(&format!("For your credit card, {label} Rs 100."));
+        assert_eq!(x.min_due_paise, Some(10_000), "{label}");
+        assert_eq!(x.total_due_paise, None, "{label}");
+    }
+
+    for label in ["amount payable", "payable amount", "total bill"] {
+        let x = bill(&format!("Your credit card {label}: Rs 1,000."));
+        assert_eq!(x.total_due_paise, Some(100_000), "{label}");
+        assert_eq!(x.min_due_paise, None, "{label}");
+    }
+}
+
+#[test]
 fn bare_card_payment_portal_and_scorecard_are_not_card_context_d4() {
     for body in [
         "Your electricity bill amount is Rs 1,450. Pay via card payment. Due date: 10-Oct-2026.",
