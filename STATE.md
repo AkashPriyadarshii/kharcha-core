@@ -6,7 +6,7 @@
 
 <!-- coderabbit-ai-generated:v1 -->
 
-<!-- coderabbit-ai-generated-section:v1:ee60345bd98bb31875cc5b0ac357f120111216ae2e3c3fa149ec10b7dd0ac354 -->
+<!-- coderabbit-ai-generated-section:v1:28dcebadde7fb4bb39d78428f5f166ab169a70239d6ea4cbc9433b86e8e5bb03 -->
 
 ## Current status
 
@@ -14,6 +14,8 @@
 
 - Card bill amount labels reject bare numeric dates while still accepting anchored bare amounts.
 - Evidence snippets are suppressed when secret context appears in either the original body or the normalized text.
+
+- Card bill due dates retain commas inside month-first dates such as August 25, 2026. Other clause separators still stop date extraction.
 
 <!-- /coderabbit-ai-generated:v1 -->
 

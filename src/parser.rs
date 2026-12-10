@@ -555,16 +555,22 @@ fn extract_due_ms(text: &str) -> Option<i64> {
             if is_explicit != explicit_tier {
                 continue;
             }
-            // Window: next 24 chars, stopping at a clause terminator so a
-            // date belonging to a later clause cannot be claimed.
-            let mut end = label_end;
-            for (off, c) in text[label_end..].char_indices().take(24) {
-                if c == '.' || c == ',' || c == ';' {
-                    break;
-                }
-                end = label_end + off + c.len_utf8();
-            }
-            let window = &text[label_end..end];
+            // Limit the window to 24 chars in the same clause. Only a comma
+            // inside a month-first date can stay in the window.
+            let tail = &text[label_end..];
+            let end = tail.char_indices().nth(24).map_or(tail.len(), |(i, _)| i);
+            let window = tail[..end].split(['.', ';']).next().unwrap_or_default();
+            let comma_cutoff = window.match_indices(',').find(|&(comma, _)| {
+                !CARD_BILL_DATE_TEXT_REV_RE
+                    .captures_iter(window)
+                    .any(|caps| {
+                        let date = caps.get_match();
+                        (date.start()..date.end()).contains(&comma)
+                            && !prev_char_is_digit_or_dash(window, date.start())
+                            && month_from_name(&caps[1]).is_some()
+                    })
+            });
+            let window = comma_cutoff.map_or(window, |(comma, _)| &window[..comma]);
             let mut candidates: Vec<(usize, usize, Option<i64>)> = Vec::new();
             for caps in CARD_BILL_DATE_NUM_RE.captures_iter(window) {
                 let m = caps.get(0)?;
