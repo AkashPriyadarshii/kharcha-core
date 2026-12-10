@@ -408,15 +408,24 @@ fn is_sentence_term_at(text: &str, idx: usize, c: char) -> bool {
 }
 
 fn sentence_bounds(text: &str, start: usize, end: usize) -> (usize, usize) {
+    sentence_bounds_at(text, start, end, |i, c| is_sentence_term_at(text, i, c))
+}
+
+fn sentence_bounds_at(
+    text: &str,
+    start: usize,
+    end: usize,
+    is_term: impl Fn(usize, char) -> bool,
+) -> (usize, usize) {
     let sentence_start = text[..start]
         .char_indices()
         .rev()
-        .find(|(i, c)| is_sentence_term_at(text, *i, *c))
+        .find(|(i, c)| is_term(*i, *c))
         .map(|(i, c)| i + c.len_utf8())
         .unwrap_or(0);
     let sentence_end = text[end..]
         .char_indices()
-        .find(|(off, c)| is_sentence_term_at(text, end + off, *c))
+        .find(|(off, c)| is_term(end + off, *c))
         .map(|(off, _)| end + off)
         .unwrap_or(text.len());
     (sentence_start, sentence_end)
@@ -1475,34 +1484,55 @@ fn find_amount_settled_charge_after<'a>(
     // failed EMI figure (previous sentence / before the anchor) can never
     // be chosen, and a penalty merely "applicable" (no settled verb in its
     // sentence) still books nothing.
+    // A period inside a currency amount (e.g. "Rs. 590") cannot split
+    // the debit or the fee label from that amount.
+    let is_term = |i, c| {
+        is_sentence_term_at(text, i, c)
+            && !(c == '.'
+                && amounts
+                    .get(amounts.partition_point(|m| m.end() <= i))
+                    .is_some_and(|m| m.start() <= i))
+    };
     for debited in find_all(&DEBITED_WORD_RE, &text[was_not_end..]) {
         let d_start = was_not_end + debited.start();
         let d_end = was_not_end + debited.end();
-        let (s_start, s_end) = sentence_bounds(text, d_start, d_end);
+        let (s_start, s_end) = sentence_bounds_at(text, d_start, d_end, is_term);
         let Some(charge) = CHARGE_WORD_RE.find_at(text, d_end) else {
             continue;
         };
+        let Some(raw) = amounts
+            .iter()
+            .rev()
+            .find(|m| m.start() >= s_start && m.end() <= d_start && m.start() >= was_not_end)
+            .and_then(|m| amount_capture_from_match(*m))
+        else {
+            continue;
+        };
         if charge.start() >= s_end {
-            // Fee label in the immediately following sentence only when
-            // that sentence carries a settled verb ("Bounce charge
-            // applied.") — a merely applicable charge books nothing.
-            let (ns_start, ns_end) = sentence_bounds(text, charge.start(), charge.end());
+            // An adjacent fee label needs a settled verb, and any amounts
+            // in its sentence must agree with the preceding debit.
+            let (ns_start, ns_end) =
+                sentence_bounds_at(text, charge.start(), charge.end(), is_term);
             let immediate = ns_start > s_end && ns_start - s_end <= 2;
-            let next_lower = span_of(text, ns_start, ns_end).to_lowercase();
+            let next = span_of(text, ns_start, ns_end);
+            let next_lower = next.to_lowercase();
             let settled_label = lower_word_tokens(&next_lower)
                 .iter()
                 .any(|t| matches!(*t, "applied" | "debited" | "charged"));
             if !immediate || !settled_label {
                 continue;
             }
+            let Some(debit_paise) = parse_amount_paise(Some(&raw.replace(',', ""))) else {
+                continue;
+            };
+            if AMOUNT_RE
+                .captures_iter(next)
+                .any(|fee| parse_amount_paise(Some(&fee[1].replace(',', ""))) != Some(debit_paise))
+            {
+                continue;
+            }
         }
-        if let Some(m) = amounts
-            .iter()
-            .rev()
-            .find(|m| m.start() >= s_start && m.end() <= d_start && m.start() >= was_not_end)
-        {
-            return amount_capture_from_match(*m);
-        }
+        return Some(raw);
     }
     None
 }

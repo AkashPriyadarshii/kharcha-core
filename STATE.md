@@ -6,9 +6,11 @@
 
 <!-- coderabbit-ai-generated:v1 -->
 
-<!-- coderabbit-ai-generated-section:v1:a882faea23b2971f218c1e7e4d44d542b3a2f089f1677e9147f64e12d6d4c35e -->
+<!-- coderabbit-ai-generated-section:v1:f066744161d6659733d4f51332fa15942d062f224ae090c8b95b44cd30b06871 -->
 
 ## Current status
+
+- Adjacent EMI fee labels can confirm a debit when they omit a fee amount or repeat the same amount. A conflicting fee amount prevents the fallback from booking the debit.
 
 - Hold handling recognises completed paid clauses in authorisation alerts. Prospective or negated paid wording still leaves the hold in place.
 
