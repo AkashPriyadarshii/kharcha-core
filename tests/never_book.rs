@@ -49,6 +49,7 @@ fn credited_to_beneficiary_report_is_not_double_income() {
     never_booked(
         "Rs 5,000 credited to beneficiary Meena Kapoor towards your UPI transfer. Ref 123456789012. Delivery report from your bank.",
     );
+    never_booked("Rs 5,000 credited to the beneficiary account XX5678. Ref 123456789012.");
 }
 
 #[test]

@@ -94,6 +94,19 @@ fn money_received_is_income() {
 }
 
 #[test]
+fn incoming_credit_with_beneficiary_details_is_income() {
+    for text in [
+        "INR 5,000 credited to A/c XX1234 via IMPS. Beneficiary account: XX1234.",
+        "INR 5,000 credited to A/c XX1234 via IMPS. Beneficiary name: Meena Kapoor.",
+        "INR 5,000 credited to A/c XX1234 via IMPS from beneficiary account XX5678.",
+    ] {
+        let p = parsed(text);
+        assert_eq!(p.amount_paise, 500000, "{text}");
+        assert!(p.is_income, "{text}");
+    }
+}
+
+#[test]
 fn paid_you_sent_you_is_income() {
     let paid = parsed("Akash paid you ₹500 via UPI");
     assert_eq!(paid.amount_paise, 50000);
