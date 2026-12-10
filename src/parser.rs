@@ -61,7 +61,7 @@ static_re!(
 );
 static_re!(
     CONTEXTUAL_AMOUNT_RE,
-    r"(?:debited (?:by|for)|credited (?:with|by)|spent|paid|amount of|txn of|transfer of)[ \t\n\x0B\f\r]+(?:INR|Rs\.?|₹)?[ \t\n\x0B\f\r]*([0-9,]+(?:\.[0-9]{1,2})?)"
+    r"(?:debited (?:by|for)|credited (?:with|by)|spent|paid|amount of|txn of|transfer of)[ \t\n\x0B\f\r]+((?:INR|Rs\.?|₹)?[ \t\n\x0B\f\r]*([0-9,]+(?:\.[0-9]{1,2})?))"
 );
 static_re!(
     SPEND_RE,
@@ -666,7 +666,15 @@ pub fn parse_upi_notification(text: &str) -> Option<ParsedPayment> {
             }
         }
         if raw.as_deref().is_none_or(|s: &str| s.is_empty()) {
-            raw = group1(&CONTEXTUAL_AMOUNT_RE, clean);
+            raw = CONTEXTUAL_AMOUNT_RE.captures_iter(clean).find_map(|c| {
+                // The amount starts after the contextual wording, which can
+                // itself be part of the prefix (e.g. "bill amount of").
+                let candidate = c.get(1)?;
+                if is_match(&BALANCE_PREFIX_RE, prefix_of(clean, candidate.start())) {
+                    return None;
+                }
+                group(&c, 2)
+            });
             if raw.as_deref().is_some_and(|s: &str| !s.is_empty()) {
                 used_contextual_amount = true;
             }
