@@ -112,7 +112,7 @@ fn token_is_negation(tok: &str) -> bool {
     tok == "not" || tok == "no" || tok == "without" || tok.ends_with("n't") || tok.ends_with("n’t")
 }
 
-fn has_unnegated_word(text: &str, word: &str) -> bool {
+pub(crate) fn has_unnegated_word(text: &str, word: &str) -> bool {
     let tokens = word_tokens(text);
     tokens.iter().enumerate().any(|(i, tok)| {
         *tok == word

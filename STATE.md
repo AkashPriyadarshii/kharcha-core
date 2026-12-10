@@ -86,3 +86,9 @@ first). v1.x: multi-currency amounts (AED/SGD…), UPI Lite top-up transfer-type
   merchant (income still correct), multi-txn SMS takes first amount, holds
   ("blocked Rs 500") skipped until the debit SMS, fraud detection out of scope,
   transliterated merchants → Unknown (pinned). Pure functions — thread-safe.
+
+<!-- coderabbit-ai-generated:v1 -->
+
+## EMI bounce fee parsing
+
+The parser requires the fee label, settled verb, and amount to appear in one clause, in either verb/label order. It ignores the failed EMI clause and retains the fallback for unlabeled completed debits.

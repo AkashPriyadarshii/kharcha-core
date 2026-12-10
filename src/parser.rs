@@ -15,7 +15,7 @@ use std::sync::LazyLock;
 use regex::{Captures, Regex};
 
 use crate::money::parse_amount_paise;
-use crate::non_transaction::{ASCII_CI, is_non_transaction};
+use crate::non_transaction::{ASCII_CI, has_unnegated_word, is_non_transaction};
 
 /// Hard input cap — the parser's own guard, so DIRECT callers (not just
 /// `engine::parse`) can't regex-paste megabytes. Real SMS/notifications are
@@ -136,9 +136,14 @@ static_re!(
     // (couldn't/couldn’t), apostrophe-less forms (couldnt), can't/cannot,
     // was/is/were not + contractions, optional "successfully", bare
     // "not debited" (only used behind the EMI guard in `is_emi_bounce`),
-    // "unable to debit", failed-debit wording, and returned-unpaid /
-    // return-charge wording.
-    r"\b(?:(?:(?:was|is|were)[ \t\n\x0B\f\r]+not|(?:wasn|isn|weren)['’]t|could(?:[ \t\n\x0B\f\r]+not|n['’]?t)|can(?:[ \t\n\x0B\f\r]*not|['’]t|t))[ \t\n\x0B\f\r]+(?:be[ \t\n\x0B\f\r]+)?(?:successfully[ \t\n\x0B\f\r]+)?(?:debited|credited)|unable[ \t\n\x0B\f\r]+to[ \t\n\x0B\f\r]+(?:successfully[ \t\n\x0B\f\r]+)?debit|not[ \t\n\x0B\f\r]+(?:successfully[ \t\n\x0B\f\r]+)?debited|failed[ \t\n\x0B\f\r]+to[ \t\n\x0B\f\r]+(?:successfully[ \t\n\x0B\f\r]+)?debit|debit[ \t\n\x0B\f\r]+failed|returned[ \t\n\x0B\f\r]+unpaid|return[ \t\n\x0B\f\r]+charge)\b"
+    // "unable to debit", failed-debit wording, and returned-unpaid wording.
+    r"\b(?:(?:(?:was|is|were)[ \t\n\x0B\f\r]+not|(?:wasn|isn|weren)['’]t|could(?:[ \t\n\x0B\f\r]+not|n['’]?t)|can(?:[ \t\n\x0B\f\r]*not|['’]t|t))[ \t\n\x0B\f\r]+(?:be[ \t\n\x0B\f\r]+)?(?:successfully[ \t\n\x0B\f\r]+)?(?:debited|credited)|unable[ \t\n\x0B\f\r]+to[ \t\n\x0B\f\r]+(?:successfully[ \t\n\x0B\f\r]+)?debit|not[ \t\n\x0B\f\r]+(?:successfully[ \t\n\x0B\f\r]+)?debited|failed[ \t\n\x0B\f\r]+to[ \t\n\x0B\f\r]+(?:successfully[ \t\n\x0B\f\r]+)?debit|debit[ \t\n\x0B\f\r]+failed|returned[ \t\n\x0B\f\r]+unpaid)\b"
+);
+static_re!(RETURN_CHARGE_RE, r"\breturn[ \t\n\x0B\f\r]+charge\b");
+static_re!(
+    EMI_CLAUSE_RE,
+    // Keep punctuation in currency abbreviations and numbers inside the clause.
+    r"(?:\brs\.|[0-9]+(?:[.,][0-9]+)+|[^.!?;,\r\n])+"
 );
 static_re!(
     CHARGE_WORD_RE,
@@ -388,76 +393,70 @@ fn direct_payee_merchant(text: &str) -> Option<String> {
 /// land on non-char-boundaries (Unicode `\b` handling) — `s[..i]` would
 /// panic across FFI. Fail-open to "" (prefix checks then simply don't match).
 fn is_emi_bounce(text: &str) -> bool {
-    is_match(&EMI_WORD_RE, text) && is_match(&WAS_NOT_DEBITED_RE, text)
-}
-
-fn amount_capture_from_match(m: regex::Match<'_>) -> Option<String> {
-    captures(&AMOUNT_RE, m.as_str()).and_then(|c| group(&c, 1))
-}
-
-fn find_pre_anchor_charge_amount<'a>(
-    text: &str,
-    was_not: &regex::Match<'_>,
-    amounts: &[regex::Match<'a>],
-) -> Option<String> {
-    // LOW: settled charge stated before the EMI bounce clause ("Rs 590
-    // debited. EMI of Rs 21,400 couldn't be debited..."). Only a settled
-    // debited/charged before the EMI word that introduces the anchor can
-    // qualify, so the EMI amount itself (between that EMI word and the
-    // anchor) can never be chosen.
-    let emi_start = find_all(&EMI_WORD_RE, text)
-        .into_iter()
-        .rfind(|m| m.start() < was_not.start())?
-        .start();
-    let settled = find_all(&DEBITED_WORD_RE, text)
-        .into_iter()
-        .rfind(|m| m.end() <= emi_start)?;
-    // Known residuals (accepted): with multiple pre-anchor debits the
-    // amount uses the nearest debit, but merchant attribution may come
-    // from a different pre-anchor debit in synthetic multi-event
-    // bundles (amounts/direction verified correct). This fallback also
-    // needs no charge/fee/penalty wording: a genuine completed
-    // pre-anchor debit books without it — synthetic bundle only;
-    // production SMS reports one event.
-    let m = amounts.iter().rev().find(|m| m.end() <= settled.start())?;
-    amount_capture_from_match(*m)
+    is_match(&EMI_WORD_RE, text)
+        && (is_match(&WAS_NOT_DEBITED_RE, text) || is_match(&RETURN_CHARGE_RE, text))
 }
 
 fn find_emi_bounce_charge_amount(text: &str) -> Option<String> {
-    let was_not = find_all(&WAS_NOT_DEBITED_RE, text).into_iter().next()?;
-    let amounts = find_all(&AMOUNT_RE, text);
-    if let Some(charge) = CHARGE_WORD_RE.find_at(text, was_not.end()) {
-        if let Some(debited) = DEBITED_WORD_RE.find_at(text, charge.end())
-            && let Some(m) = amounts
-                .iter()
-                .find(|m| m.start() >= charge.start() && m.start() < debited.start())
-                .or_else(|| {
-                    amounts
-                        .iter()
-                        .find(|m| m.start() >= was_not.end() && m.start() < charge.start())
-                })
-        {
-            return amount_capture_from_match(*m);
+    let mut failures = WAS_NOT_DEBITED_RE.find_iter(text).peekable();
+    let anchor = failures
+        .peek()
+        .copied()
+        .or_else(|| RETURN_CHARGE_RE.find(text))?;
+    let before_emi = EMI_WORD_RE
+        .find_iter(&text[..anchor.start()])
+        .last()
+        .map_or(anchor.start(), |emi| emi.start());
+    let mut saw_label = false;
+    let mut before = None;
+    let mut after = None;
+
+    for clause in EMI_CLAUSE_RE.find_iter(text) {
+        // Exclude failed clauses even when a line break wraps the failure phrase.
+        while failures.peek().is_some_and(|m| m.end() <= clause.start()) {
+            failures.next();
         }
-        // Charge word present but no completed "debited" after it (or no
-        // amount before it): take the first amount after the charge word.
-        if let Some(m) = amounts.iter().find(|m| m.start() >= charge.start()) {
-            return amount_capture_from_match(*m);
+        if failures.peek().is_some_and(|m| m.start() < clause.end()) {
+            continue;
         }
-    } else if let Some(debited) = DEBITED_WORD_RE.find_at(text, was_not.end()) {
-        // No charge word: nearest amount before the first completed
-        // "debited"/"charged" after the bounce anchor (the EMI amount sits
-        // before the anchor, or farther from that settled verb than the
-        // charge amount).
-        if let Some(m) = amounts
-            .iter()
-            .rev()
-            .find(|m| m.start() >= was_not.end() && m.end() <= debited.start())
+
+        let body = clause.as_str();
+        let label = CHARGE_WORD_RE.find(body);
+        saw_label |= label.is_some();
+        let lower = body.to_ascii_lowercase();
+        let Some(settled) = DEBITED_WORD_RE
+            .find_iter(&lower)
+            .find(|verb| has_unnegated_word(&lower[..verb.end()], verb.as_str()))
+        else {
+            continue;
+        };
+
+        if let Some(label) = label {
+            let start = label.start().min(settled.start());
+            let end = label.end().max(settled.end());
+            let amount = AMOUNT_RE.captures_iter(body).min_by_key(|amount| {
+                let m = amount.get(0).expect("whole match");
+                start.saturating_sub(m.end()) + m.start().saturating_sub(end)
+            });
+            if let Some(amount) = amount {
+                return group(&amount, 1);
+            }
+        } else if let Some(amount) = AMOUNT_RE
+            .captures_iter(body)
+            .take_while(|amount| amount.get(0).is_some_and(|m| m.end() <= settled.start()))
+            .last()
         {
-            return amount_capture_from_match(*m);
+            // Keep the legacy completed-debit fallback for messages without
+            // a fee label, but never pull an amount from a different clause.
+            if clause.end() <= before_emi {
+                before = group(&amount, 1);
+            } else if clause.start() >= anchor.end() && after.is_none() {
+                after = group(&amount, 1);
+            }
         }
     }
-    find_pre_anchor_charge_amount(text, &was_not, &amounts)
+
+    if saw_label { None } else { after.or(before) }
 }
 
 fn prefix_of(s: &str, end: usize) -> &str {
