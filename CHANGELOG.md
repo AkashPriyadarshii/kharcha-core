@@ -11,7 +11,7 @@ the build when `Cargo.toml` version and tag disagree.
 - **K2-1c bypass fixes (landed):** challenger-2 bypass variants fixed — EMI-bounce curly/broadened negated-debit forms, prospective-refund shall/expected-shortly, failed-debit charge booking, bill-header spend markers; 18 new tests (`tests/k2_1c_bypasses.rs`).
 - **K2-1d bypass fixes (landed):** bill-amount prefix HIGH wrong-amount fix, MED-1 penalty/fee gate, residual bill-header spend, pre-anchor fallback + documented synthetic-only residuals; challenger R3 PASS 38 probes; 22 new tests (`tests/k2_1d_bypasses.rs`).
 - **K2-trust (landed):** added `sender_trust_class` FFI export (`dlt` trust classification) so consumers can gate booking/ingest decisions using core trust semantics.
-- **K4 partial (landed):** added `proptest` property suite, enabled `[profile.release] overflow-checks = true`, removed dead `aho-corasick` dependency.
+- **K4 partial (landed):** added `proptest` property suite, enabled `[profile.release] overflow-checks = true`, switched `is_known_bank_sender` to exact registered-code matching (replacing Aho-Corasick substring matching), and removed the now-dead `aho-corasick` dependency.
 - **K4 CI gates (landed):** unconditional cargo test/clippy/fmt/audit CI, 16 KB ELF gate, hash-sync gate, NDK r28 pin.
 - **cargo-fuzz scaffold (landed):** standalone `fuzz/` crate (`parse_capture` target + seed corpus) + Linux nightly CI; compiles and runs locally under WSL Ubuntu — cargo-fuzz regression PASS (nightly 1.102, clang 21, cargo-fuzz 0.13.2, `CARGO_BUILD_JOBS=2`, corpus replay exit 0, cov 8692; `.wslconfig` 2 GB/2 CPU/1 GB swap written, applies on next restart); GitHub `ubuntu-latest` nightly CI proof still pending owner-approved push (CI unverified until push, not claimed green).
 - Verification snapshot (2026-12-10, local): `cargo test` 253 passed, 0 failed (incl. 22 K2-1d tests, 18 K2-1c tests); 18 `#[uniffi::export]` functions.
@@ -19,12 +19,12 @@ the build when `Cargo.toml` version and tag disagree.
 ## v0.2.0 — 2026-12-05
 
 v0.2.0 release (94 tests, Rust 2024 edition):
-- Layer 0 DLT Sender-ID Gate (`dlt.rs`): drops TRAI DLT promotional (`-P`) SMS headers before heavy regexes while allowing `-T` (Transactional), `-S` (Service), and `-G` (Government) headers, plus exact-match bank/UPI sender recognition (`is_known_bank_sender`) covering Indian & global bank DLT codes.
+- Layer 0 DLT Sender-ID Gate (`dlt.rs`): drops TRAI DLT promotional (`-P`) SMS headers before heavy regexes while allowing `-T` (Transactional), `-S` (Service), and `-G` (Government) headers, plus `aho-corasick` bank/UPI sender recognition (`is_known_bank_sender`) covering Indian & global bank DLT codes.
 - NPCI UPI AutoPay Pre-Debit Guard (`non_transaction.rs`): rejects pre-debit / upcoming mandate alerts (`pre-debit`, `upcoming auto-pay`, `scheduled to be debited`, `due to be debited`) while keeping executed AutoPay debits.
 - Mobile Release Profile (`Cargo.toml`): `opt-level = "z"`, `lto = true`, `codegen-units = 1`, `strip = true` for compact Android/iOS UniFFI binaries.
 - Smart Rules Engine (`rules.rs`): priority-ordered condition -> action rules (`Contains`, `StartsWith`, `Exact`) for auto-categorization and merchant normalization.
 - Recurring Subscription Detection (`recurring.rs`): detects Weekly, Monthly, and Yearly merchant/amount cadences.
-- Dependencies & Edition: bumped `edition = "2024"`, `fancy-regex = "0.21.0"`, `uniffi = "0.33.0"`, and dropped the unused `aho-corasick` declaration (DLT matching is linear exact-match).
+- Dependencies & Edition: bumped `edition = "2024"`, `fancy-regex = "0.21.0"`, `uniffi = "0.33.0"`, and added `aho-corasick = "1.1"`.
 
 ## v0.1.3 — 2026-10-08
 
