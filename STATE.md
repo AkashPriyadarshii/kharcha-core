@@ -23,7 +23,7 @@ Recent landed work (local, measured):
 - **K2-1c bypass fixes (landed, wave 3):** challenger-2 variants — EMI-bounce curly/broadened negated-debit forms, prospective-refund shall/expected-shortly, failed-debit charge booking, bill-header spend markers; 18 new tests (`tests/k2_1c_bypasses.rs`), cargo suite then 231 (historical at wave 3; superseded by k2-1d below).
 - **K2-1d bypass fixes (landed):** bill-amount prefix HIGH wrong-amount fix, MED-1 penalty/fee gate, residual bill-header spend, pre-anchor fallback + documented synthetic-only residuals; challenger R3 PASS 38 probes; 22 new tests (`tests/k2_1d_bypasses.rs`), cargo suite now 253.
 - **K4 CI remainder (landed, `ad62643`):** unconditional cargo test/clippy/fmt/audit CI, 16 KB ELF gate, hash-sync gate, NDK r28 pin.
-- **cargo-fuzz scaffold (landed, `d5895c1`):** standalone `fuzz/` crate (`parse_capture` target + seed corpus) + Linux nightly CI. **Not compiled locally** — first proof on ubuntu CI after owner-approved push; not part of the local 253-test count.
+- **cargo-fuzz scaffold (landed, `d5895c1`):** standalone `fuzz/` crate (`parse_capture` target + seed corpus) + Linux nightly CI. Compiles and runs locally under WSL Ubuntu: cargo-fuzz regression PASS (nightly 1.102, clang 21, cargo-fuzz 0.13.2, `CARGO_BUILD_JOBS=2`, corpus replay exit 0, cov 8692; `.wslconfig` 2 GB/2 CPU/1 GB swap written, applies on next restart); GitHub `ubuntu-latest` nightly job still unverified until owner-approved push; not part of the local 253-test count.
 
 Pending (not claimed landed): structured `ParseOutcome`/K2-2; DB v7 + card-bill extraction (native B, blocked on the owner privacy decision re SMS evidence on booked transactions); fuzz CI proof (above); rebuild/sync consumer `.so` + regenerated Kotlin bindings as needed per FFI/behavior change; final device loop on user go.
 
@@ -49,7 +49,7 @@ Better-than-parents bets shipped:
 
 1. **Structured `ParseOutcome`/K2-2** — blocked on the owner privacy decision re SMS evidence on booked transactions; add corpus rows first (regression rule).
 2. **DB v7 + card-bill extraction (native B)** — same privacy-decision block as above; not landed in core or the consumer snapshot.
-3. **cargo-fuzz CI proof** — first ubuntu CI run after owner-approved push (scaffold landed; not compiled locally).
+3. **cargo-fuzz CI proof** — first GitHub `ubuntu-latest` CI run after owner-approved push (scaffold landed; WSL Ubuntu local cargo-fuzz regression PASS — nightly 1.102, clang 21, cargo-fuzz 0.13.2, `CARGO_BUILD_JOBS=2`, corpus replay exit 0, cov 8692; `.wslconfig` 2 GB/2 CPU/1 GB swap written, applies on next restart; CI still unverified until push).
 4. **FFI/bindings discipline** — after any FFI shape change: rebuild `.so` (arm64 + x86_64 as needed), regenerate Kotlin bindings with uniffi-bindgen 0.33.0, copy pair into kharcha module together. kharcha-core is a vendored sibling repo (hash-sync gated), not a git submodule.
 5. v1.x: bank backends behind `engine::parse` (specific-first dispatch, written fresh).
 6. Corpus growth: harvest harder SMS samples from kharcha test dir + field captures.

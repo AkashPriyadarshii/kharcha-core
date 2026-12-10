@@ -13,7 +13,7 @@ the build when `Cargo.toml` version and tag disagree.
 - **K2-trust (landed):** added `sender_trust_class` FFI export (`dlt` trust classification) so consumers can gate booking/ingest decisions using core trust semantics.
 - **K4 partial (landed):** added `proptest` property suite, enabled `[profile.release] overflow-checks = true`, removed dead `aho-corasick` dependency.
 - **K4 CI gates (landed):** unconditional cargo test/clippy/fmt/audit CI, 16 KB ELF gate, hash-sync gate, NDK r28 pin.
-- **cargo-fuzz scaffold (landed):** standalone `fuzz/` crate (`parse_capture` target + seed corpus) + Linux nightly CI; not compiled locally — first proof on ubuntu CI after owner-approved push.
+- **cargo-fuzz scaffold (landed):** standalone `fuzz/` crate (`parse_capture` target + seed corpus) + Linux nightly CI; compiles and runs locally under WSL Ubuntu — cargo-fuzz regression PASS (nightly 1.102, clang 21, cargo-fuzz 0.13.2, `CARGO_BUILD_JOBS=2`, corpus replay exit 0, cov 8692; `.wslconfig` 2 GB/2 CPU/1 GB swap written, applies on next restart); GitHub `ubuntu-latest` nightly CI proof still pending owner-approved push (CI unverified until push, not claimed green).
 - Verification snapshot (2026-12-10, local): `cargo test` 253 passed, 0 failed (incl. 22 K2-1d tests, 18 K2-1c tests); 18 `#[uniffi::export]` functions.
 
 ## v0.2.0 — 2026-12-05
