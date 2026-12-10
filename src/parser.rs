@@ -73,6 +73,25 @@ static_re!(
     AMOUNT_TRAILING_RE,
     r"([0-9,]+(?:\.[0-9]{1,2})?)[ \t\n\x0B\f\r]*(?:₹|Rs\.?|INR)"
 );
+/// Recognizes an explicitly marked amount even when no payment can be booked.
+pub(crate) fn has_explicit_currency_amount(text: &str) -> bool {
+    // Require a digit and keep currency abbreviations out of ordinary words.
+    AMOUNT_RE.find_iter(text).any(|m| {
+        m.as_str().bytes().any(|b| b.is_ascii_digit())
+            && !text[..m.start()]
+                .chars()
+                .next_back()
+                .is_some_and(char::is_alphanumeric)
+    }) || AMOUNT_TRAILING_RE.find_iter(text).any(|m| {
+        m.as_str().bytes().any(|b| b.is_ascii_digit())
+            && (m.as_str().ends_with('.')
+                || !text[m.end()..]
+                    .chars()
+                    .next()
+                    .is_some_and(char::is_alphanumeric))
+    })
+}
+
 static_re!(
     CONTEXTUAL_AMOUNT_RE,
     r"(?:debited (?:by|for)|credited (?:with|by)|spent|paid|amount of|txn of|transfer of)[ \t\n\x0B\f\r]+((?:INR|Rs\.?|₹)?[ \t\n\x0B\f\r]*([0-9,]+(?:\.[0-9]{1,2})?))"

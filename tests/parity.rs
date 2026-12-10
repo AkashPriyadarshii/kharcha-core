@@ -47,6 +47,22 @@ fn parsed(text: &str) -> ParsedPayment {
 }
 
 #[test]
+fn unbooked_balance_snapshot_requires_an_explicit_currency() {
+    for (sms, kind) in [
+        ("Balance snapshot: 500 INR.", "financial_unparsed"),
+        ("Balance snapshot: Rs. 500.", "financial_unparsed"),
+        ("Balance snapshot: 500.", "non_financial"),
+        ("Balance snapshot: 500 RSVPs.", "non_financial"),
+        ("Snapshot every 2 hours 500 votes.", "non_financial"),
+        ("Balance snapshot: , INR.", "non_financial"),
+    ] {
+        let outcome = kharcha_core::parse_outcome(sms, "", 0);
+        assert_eq!(outcome.kind, kind, "{sms}");
+        assert!(outcome.payment.is_none(), "{sms}");
+    }
+}
+
+#[test]
 fn gpay_debit() {
     let p = parsed("₹450 paid to Swiggy using UPI UPI Ref 123456789012");
     assert_eq!(p.amount_paise, 45000);

@@ -26,7 +26,15 @@ First debit notices are classified as upcoming and do not produce a payment.
 
 <!-- /coderabbit-ai-generated:v1 -->
 
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:dbd0b9f75e053c76fb6ba6eabc35fe176b1d28b074326083666e84a0c211d496 -->
+
 - Beneficiary account or name details no longer block incoming credits; send-side delivery reports with “credited to the beneficiary” still reject.
+
+- Unbooked captures recognize currency markers before or after an amount. Bare numbers do not trigger `financial_unparsed`.
+
+<!-- /coderabbit-ai-generated:v1 -->
 
 <!-- coderabbit-ai-generated:v1 -->
 
