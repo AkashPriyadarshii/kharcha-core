@@ -3,6 +3,43 @@
 
 use kharcha_core::{ParsedPayment, encode_inbox_line, is_non_transaction, parse_upi_notification};
 
+#[test]
+fn release_notes_select_exact_tag() {
+    use std::io::Write;
+    use std::process::{Command, Stdio};
+
+    let changelog = "## Unreleased\nfuture\n## v0.2.0 — date\nrelease\n## v0.2.0-rc.1 — date\nprerelease\n## v0.1.0 — date\nold\n## v0.2.0 — more\nmore release\n";
+    let select = |tag: &str| {
+        let mut child = Command::new("awk")
+            .args([
+                "-v",
+                &format!("tag={tag}"),
+                "-f",
+                "scripts/release_notes.awk",
+            ])
+            .current_dir(env!("CARGO_MANIFEST_DIR"))
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(changelog.as_bytes())
+            .unwrap();
+        child.wait_with_output().unwrap()
+    };
+
+    let selected = select("v0.2.0");
+    assert!(selected.status.success());
+    assert_eq!(
+        String::from_utf8(selected.stdout).unwrap(),
+        "## v0.2.0 — date\nrelease\n## v0.2.0 — more\nmore release\n"
+    );
+    assert!(!select("v0.2.1").status.success());
+}
+
 fn parsed(text: &str) -> ParsedPayment {
     parse_upi_notification(text).unwrap_or_else(|| panic!("expected payment: {text}"))
 }
