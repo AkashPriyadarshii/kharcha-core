@@ -22,7 +22,15 @@ Bill headers can accompany a settled charge. Future payment wording such as “w
 
 <!-- /coderabbit-ai-generated:v1 -->
 
-**v0.2.0 crate (Cargo.toml), latest git tag `v0.2.0` (`af2e27e`, verified local `git tag -l` + remote `git ls-remote --tags origin`).** `edition = "2024"`, `[profile.release]` tuned for mobile UniFFI (`opt-level = "z"`, `lto = true`, `codegen-units = 1`, `strip = true`, `overflow-checks = true`). Direct deps: `regex` 1, `uniffi` 0.33.0 (Kotlin/Swift bridge); `proptest` 1.12 dev-only. `overflow-checks = true` is set in `[profile.release]` (K4 partial). Measured `cargo test` (2026-12-10, local, re-measured in docs refresh): **253 passed, 0 failed** (36+0+11+18+22+50+9+16+44+6+29+12+0 across test binaries; +18 is wave-3 `tests/k2_1c_bypasses.rs`, +22 is `tests/k2_1d_bypasses.rs`). FFI exports: **18** (`#[uniffi::export]` in `src/ffi.rs`). Clippy/fmt clean at last verification.
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:321820f6571e7f13ce1bbfa4af27bcb1b5fcbe9ea102bfc37e1930ae7bd3f9cc -->
+
+**v0.2.0 crate (Cargo.toml), latest git tag `v0.2.0` (`af2e27e`, verified local `git tag -l` + remote `git ls-remote --tags origin`).** `edition = "2024"`, `[profile.release]` tuned for mobile UniFFI (`opt-level = "z"`, `lto = true`, `codegen-units = 1`, `strip = true`, `overflow-checks = true`). Direct deps: `regex` 1, `uniffi` 0.33.0 (Kotlin/Swift bridge); `proptest` 1.12 dev-only. `overflow-checks = true` is set in `[profile.release]` (K4 partial). Measured `cargo test` (2026-12-10, local): **258 passed, 0 failed** (36+0+11+18+22+50+9+16+49+6+29+12+0 across test binaries; +18 is wave-3 `tests/k2_1c_bypasses.rs`, +22 is `tests/k2_1d_bypasses.rs`). FFI exports: **18** (`#[uniffi::export]` in `src/ffi.rs`). Clippy/fmt clean at last verification.
+
+Contextual amount fallback skips bill figures using their original message offsets and can still select a later unprefixed amount. The parity corpus covers both cases.
+
+<!-- /coderabbit-ai-generated:v1 -->
 
 New in v0.2.0 (landed earlier):
 - `src/dlt.rs`: Layer 0 TRAI DLT gate (`-P` promotional dropped; `-T`, `-S`, `-G` allowed) + `is_known_bank_sender`
@@ -51,9 +59,11 @@ Recent landed work (local, measured):
 
 <!-- coderabbit-ai-generated:v1 -->
 
-<!-- coderabbit-ai-generated-section:v1:43ae361fbcfa0d2d046c85789cddabc0093afbff9a56d80637a34f3ef0dfe0da -->
+<!-- coderabbit-ai-generated-section:v1:1e598a5b3aeac330f65b52b6ddbd628dfdf2bdffa1aedcd8d05fda92f291a591 -->
 
 Working tree: the failed EMI exception requires a completed debit in the fee clause. Future fee notices remain unbooked.
+
+Working tree: directional own-account transfer notes require explicit, unambiguous source and destination account references.
 
 <!-- /coderabbit-ai-generated:v1 -->
 
