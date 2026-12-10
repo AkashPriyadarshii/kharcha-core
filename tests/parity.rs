@@ -1,7 +1,9 @@
 //! Parity harness: every case from kharcha `test/upi_parser_test.dart`,
 //! asserted in paise. A port without a row here is not done.
 
-use kharcha_core::{ParsedPayment, encode_inbox_line, is_non_transaction, parse_upi_notification};
+use kharcha_core::{
+    ParsedPayment, encode_inbox_line, is_non_transaction, parse_outcome, parse_upi_notification,
+};
 
 #[test]
 fn release_notes_select_exact_tag() {
@@ -411,6 +413,17 @@ fn refund_is_income() {
     assert!(p.is_income);
     assert_eq!(p.merchant, "Amazon");
     assert_eq!(p.upi_ref.as_deref(), Some("102938475610"));
+}
+
+#[test]
+fn card_bill_extracts_anchored_total_without_booking_payment() {
+    let body = "Your Meridian Card ending 4410 bill amount is Rs 8,750. Minimum due is Rs 950. Due date: 20-Nov-26.";
+    let outcome = parse_outcome(body, "AD-MERIDNB-T", 1_700_000_000_000);
+
+    assert_eq!(outcome.kind, "card_bill");
+    assert_eq!(outcome.card_bill.unwrap().total_due_paise, Some(875_000));
+    assert!(outcome.payment.is_none());
+    assert!(parse_upi_notification(body).is_none());
 }
 
 #[test]

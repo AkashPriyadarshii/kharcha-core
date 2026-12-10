@@ -50,9 +50,11 @@ New in v0.2.0 (landed earlier):
 
 <!-- coderabbit-ai-generated:v1 -->
 
-<!-- coderabbit-ai-generated-section:v1:aa944a6ddd3c5af22750e86b596ed55e3bd1a6f401099b6f0cada8a6d2a01c7e -->
+<!-- coderabbit-ai-generated-section:v1:149b087e47bf6af6a97535e7d41bba5bf0725d45ab38b87e12f7cbcf6d42ddfa -->
 
 Working-tree update: parity corpus covers own-account transfer classification, direction, notes, and mask boundaries.
+
+The parity corpus also checks anchored card-bill total extraction and that neither parser entrypoint books the notice.
 
 <!-- /coderabbit-ai-generated:v1 -->
 
