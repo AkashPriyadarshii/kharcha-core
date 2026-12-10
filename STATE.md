@@ -30,7 +30,7 @@ Recent landed work (local, measured):
 - **K2-1b money-truth bypass fixes (landed, `ad62643`):** G8 could-not-debited forms, G9 prospective refunds, MED outstanding-spend.
 - **K2-1c bypass fixes (landed, wave 3):** challenger-2 variants — EMI-bounce curly/broadened negated-debit forms, prospective-refund shall/expected-shortly, failed-debit charge booking, bill-header spend markers; 18 new tests (`tests/k2_1c_bypasses.rs`), cargo suite then 231 (historical at wave 3; superseded by k2-1d below).
 - **K2-1d bypass fixes (landed):** bill-amount prefix HIGH wrong-amount fix, MED-1 penalty/fee gate, residual bill-header spend, pre-anchor fallback + documented synthetic-only residuals; challenger R3 PASS 38 probes; 22 new tests (`tests/k2_1d_bypasses.rs`), cargo suite now 253.
-- **K4 CI remainder (landed, `ad62643`):** unconditional cargo test/clippy/fmt/audit CI, 16 KB ELF gate, hash-sync gate, NDK r28 pin.
+- **K4 CI remainder (landed, `ad62643`):** unconditional cargo test/clippy/fmt/audit CI, 16 KB ELF gate, hash-sync gate, NDK r28 pin. Release workflow requests r28b.
 - **cargo-fuzz scaffold (landed, `d5895c1`):** standalone `fuzz/` crate (`parse_capture` target + seed corpus) + Linux nightly CI. Compiles and runs locally under WSL Ubuntu: cargo-fuzz regression PASS (nightly 1.102, clang 21, cargo-fuzz 0.13.2, `CARGO_BUILD_JOBS=2`, corpus replay exit 0, cov 8692; `.wslconfig` 2 GB/2 CPU/1 GB swap written, applies on next restart); GitHub `ubuntu-latest` nightly job still unverified until owner-approved push; not part of the local 253-test count.
 
 <!-- coderabbit-ai-generated:v1 -->
