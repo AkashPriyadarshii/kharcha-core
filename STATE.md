@@ -14,6 +14,14 @@
 
 <!-- /coderabbit-ai-generated:v1 -->
 
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:0d3e6138a45d5cebf2a61d42e73a0c6794e2d1a08e57f6ae303823dcc4d6eb16 -->
+
+Bill headers can accompany a settled charge. Future payment wording such as “will be charged” still prevents booking.
+
+<!-- /coderabbit-ai-generated:v1 -->
+
 **v0.2.0 crate (Cargo.toml), latest git tag `v0.2.0` (`af2e27e`, verified local `git tag -l` + remote `git ls-remote --tags origin`).** `edition = "2024"`, `[profile.release]` tuned for mobile UniFFI (`opt-level = "z"`, `lto = true`, `codegen-units = 1`, `strip = true`, `overflow-checks = true`). Direct deps: `regex` 1, `uniffi` 0.33.0 (Kotlin/Swift bridge); `proptest` 1.12 dev-only. `overflow-checks = true` is set in `[profile.release]` (K4 partial). Measured `cargo test` (2026-12-10, local, re-measured in docs refresh): **253 passed, 0 failed** (36+0+11+18+22+50+9+16+44+6+29+12+0 across test binaries; +18 is wave-3 `tests/k2_1c_bypasses.rs`, +22 is `tests/k2_1d_bypasses.rs`). FFI exports: **18** (`#[uniffi::export]` in `src/ffi.rs`). Clippy/fmt clean at last verification.
 
 New in v0.2.0 (landed earlier):

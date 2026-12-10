@@ -1,7 +1,7 @@
 //! Parity harness: every case from kharcha `test/upi_parser_test.dart`,
 //! asserted in paise. A port without a row here is not done.
 
-use kharcha_core::{ParsedPayment, encode_inbox_line, parse_upi_notification};
+use kharcha_core::{ParsedPayment, encode_inbox_line, is_non_transaction, parse_upi_notification};
 
 fn parsed(text: &str) -> ParsedPayment {
     parse_upi_notification(text).unwrap_or_else(|| panic!("expected payment: {text}"))
@@ -100,6 +100,17 @@ fn failed_emi_requires_a_completed_fee_debit() {
         assert_eq!(p.amount_paise, 59000);
         assert!(!p.is_income);
     }
+}
+
+#[test]
+fn bill_header_only_allows_settled_charge() {
+    let future = "Amount payable Rs 14,200. Rs 1,200 will be charged at Chai Point.";
+    assert!(is_non_transaction(future));
+    assert!(parse_upi_notification(future).is_none());
+
+    let settled = parsed("Amount payable Rs 14,200. Rs 1,200 was charged at Chai Point.");
+    assert_eq!(settled.amount_paise, 120000);
+    assert!(!settled.is_income);
 }
 
 #[test]
