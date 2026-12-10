@@ -214,18 +214,38 @@ fn has_completed_fee_debit(text: &str) -> bool {
         Regex::new(r"(?:\b(?:rs|inr)\.|[0-9]+(?:[.,][0-9]+)+|[^.!?,;\r\n])+")
             .expect("static fee clause pattern")
     });
-    CLAUSE.find_iter(text).any(|clause| {
-        let clause = clause.as_str();
+    let clauses: Vec<&str> = CLAUSE.find_iter(text).map(|m| m.as_str()).collect();
+    let has_fee_label = |tokens: &[&str]| {
+        tokens.iter().any(|t| {
+            matches!(
+                *t,
+                "charge" | "charges" | "penalty" | "penalties" | "penal" | "fee" | "fees"
+            )
+        })
+    };
+    let has_currency = |clause: &str, tokens: &[&str]| {
+        tokens.contains(&"rs") || tokens.contains(&"inr") || clause.contains('₹')
+    };
+    let same_clause = clauses.iter().any(|clause| {
         let tokens = word_tokens(clause);
-        (tokens.contains(&"rs") || tokens.contains(&"inr") || clause.contains('₹'))
-            && tokens.iter().any(|t| {
-                matches!(
-                    *t,
-                    "charge" | "charges" | "penalty" | "penalties" | "penal" | "fee" | "fees"
-                )
-            })
+        has_currency(clause, &tokens)
+            && has_fee_label(&tokens)
             && has_completed_word(clause, &["debited", "charged"])
-    })
+    });
+    // Adjacent-clause settled fee (GAP2): amount + completed debit in one
+    // clause, charge label + settled verb (`applied`/`debited`/`charged`)
+    // in the immediately following clause. A merely `applicable` label
+    // clause has no settled verb and still fails, preserving the CR
+    // same-clause rejections for cross-clause fee mixing.
+    let adjacent_clause = clauses.windows(2).any(|pair| {
+        let first_tokens = word_tokens(pair[0]);
+        let second_tokens = word_tokens(pair[1]);
+        has_currency(pair[0], &first_tokens)
+            && has_completed_word(pair[0], &["debited", "charged"])
+            && has_fee_label(&second_tokens)
+            && has_completed_word(pair[1], &["applied", "debited", "charged"])
+    });
+    same_clause || adjacent_clause
 }
 
 fn has_strong_bill_reminder(text: &str) -> bool {
@@ -252,7 +272,148 @@ fn has_strong_bill_reminder(text: &str) -> bool {
     .any(|m| text.contains(m))
 }
 
-fn is_bill_notice_only(text: &str) -> bool {
+/// Sentence ranges (start,end) split on `.` `;` `!` `?` newline. A `.`
+/// between digits (decimal) or after an amount abbreviation (`Rs.450`,
+/// `Rs. 450`) is not a boundary.
+pub(crate) fn sentence_ranges(text: &str) -> Vec<(usize, usize)> {
+    fn is_boundary(text: &str, idx: usize, c: char) -> bool {
+        match c {
+            ';' | '!' | '?' | '\n' => true,
+            '.' => {
+                let prev = text[..idx].chars().next_back();
+                let next = text[idx + 1..].chars().next();
+                if prev.is_some_and(|p| p.is_ascii_digit())
+                    && next.is_some_and(|n| n.is_ascii_digit())
+                {
+                    return false;
+                }
+                if prev.is_some_and(|p| p.is_alphabetic())
+                    && next.is_some_and(|n| n.is_ascii_digit())
+                {
+                    return false;
+                }
+                let word: String = text[..idx]
+                    .chars()
+                    .rev()
+                    .take_while(|ch| ch.is_ascii_alphabetic())
+                    .collect::<String>()
+                    .chars()
+                    .rev()
+                    .collect::<String>()
+                    .to_lowercase();
+                if matches!(word.as_str(), "rs" | "inr" | "no" | "mr" | "dr")
+                    && let Some(f) = text[idx + 1..].chars().find(|ch| !ch.is_whitespace())
+                    && (f.is_ascii_digit() || f == '₹')
+                {
+                    return false;
+                }
+                true
+            }
+            _ => false,
+        }
+    }
+    let mut ranges = Vec::new();
+    let mut start = 0usize;
+    for (idx, c) in text.char_indices() {
+        if is_boundary(text, idx, c) {
+            let end = idx + c.len_utf8();
+            ranges.push((start, end));
+            start = end;
+        }
+    }
+    if start < text.len() {
+        ranges.push((start, text.len()));
+    }
+    ranges
+}
+
+/// Strong promotional-content markers for bill-shaped texts (defect: offer
+/// bodies carrying bill labels must never extract as card bills):
+/// claim/congratulations/limited-period openers, apply-now CTAs (incl.
+/// glued/hyphenated forms), pre-approved, limit-increased, any offer
+/// wording. Applied SENTENCE-scoped by `strip_strong_promo_sentences`: a
+/// promo sentence is excluded from extraction while genuine anchored bill
+/// sentences elsewhere in the same SMS still extract. A bare
+/// earn-cashback mention is deliberately NOT strong: it is excluded
+/// per-sentence during extraction (parser clause veto), so a genuine
+/// anchored bill sentence later in the same SMS still extracts as
+/// `card_bill`. The full compiled set above cannot be reused here because
+/// it also matches every genuine bill label.
+pub(crate) fn is_strong_promotional_content(text: &str) -> bool {
+    let lc = text.to_lowercase();
+    if lc.contains("pre-approved")
+        || lc.contains("pre approved")
+        || lc.contains("limit increased")
+        || lc.contains("limit has been increased")
+        || (lc.contains("limit") && lc.contains("increased"))
+    {
+        return true;
+    }
+    let tokens = word_tokens(&lc);
+    if tokens
+        .iter()
+        .any(|t| matches!(*t, "applynow" | "preapproved"))
+    {
+        return true;
+    }
+    if tokens.windows(2).any(|w| w[0] == "apply" && w[1] == "now") {
+        return true;
+    }
+    if tokens.contains(&"congratulations") {
+        return true;
+    }
+    if tokens.windows(2).any(|w| {
+        (w[0] == "you" || w[0] == "you've" || w[0] == "you’ve" || w[0] == "have") && w[1] == "won"
+    }) {
+        return true;
+    }
+    if tokens.windows(3).any(|w| {
+        w[0] == "claim"
+            && w[1] == "your"
+            && matches!(
+                w[2],
+                "reward" | "rewards" | "cashback" | "bonus" | "gift" | "prize"
+            )
+    }) {
+        return true;
+    }
+    if tokens
+        .windows(2)
+        .any(|w| w[0] == "claim" && matches!(w[1], "reward" | "rewards"))
+    {
+        return true;
+    }
+    if tokens.windows(3).any(|w| {
+        w[0] == "limited"
+            && w[1] == "period"
+            && matches!(w[2], "offer" | "offers" | "deal" | "deals")
+    }) {
+        return true;
+    }
+    tokens.iter().any(|t| matches!(*t, "offer" | "offers"))
+}
+
+/// Removes strong-promo sentences (see above) from `text`, keeping genuine
+/// sentences verbatim. Returns the cleaned text and whether any sentence
+/// was stripped. The outcome layer gates/extracts on the cleaned text, so
+/// figures inside promo sentences never anchor a bill while genuine
+/// anchored bill sentences in the same SMS still do.
+pub(crate) fn strip_strong_promo_sentences(text: &str) -> (String, bool) {
+    let mut kept = String::with_capacity(text.len());
+    let mut stripped = false;
+    for (s, e) in sentence_ranges(text) {
+        let sentence = &text[s..e];
+        if is_strong_promotional_content(sentence) {
+            stripped = true;
+            continue;
+        }
+        kept.push_str(sentence);
+        kept.push(' ');
+    }
+    (kept, stripped)
+}
+
+pub(crate) fn is_bill_notice_only(text: &str) -> bool {
     let has_bill_marker = [
         "outstanding amount",
         "outstanding",
@@ -328,7 +489,7 @@ fn spend_alert_with_bill_header(text: &str) -> bool {
     has_settled && has_merchant_anchor
 }
 
-fn is_prospective_refund(text: &str) -> bool {
+pub(crate) fn is_prospective_refund(text: &str) -> bool {
     if !text.contains("refund") {
         return false;
     }
@@ -380,6 +541,165 @@ fn is_prospective_refund(text: &str) -> bool {
         return explicit_not_credited && !has_completed_refund_credit(text);
     }
     text.contains("processed") && !has_completed_refund_credit(text)
+}
+
+/// Secret-context gate for the evidence snippet (outcome §1c builder
+/// defence): any OTP/passcode/verification/PIN/password/token/CVV/MPIN/TPIN
+/// context drops the snippet to None — never a partial scrub. Evaluated on
+/// NORMALIZED text before the snippet collapses whitespace (a raw
+/// single-space substring misses `verification\tcode`, doubled spaces and
+/// hyphenated forms, which the collapse would then leak): lowercase,
+/// `-`/`_` → space, `.` between alphanumerics dropped (`o.t.p` → `otp`,
+/// `u.p.i` → `upi`), then tokenized on non-alphanumerics and matched with
+/// word boundaries — so `otp` inside `Footpath` no longer hits, while
+/// spaced-out initials (`O T P`) still do. A false positive only loses the
+/// excerpt. The OTP family overlaps the compiled pattern's group 3 above.
+pub(crate) fn has_secret_context(text: &str) -> bool {
+    let lc = text.to_lowercase();
+    let chars: Vec<char> = lc.chars().collect();
+    let mut normalized = String::with_capacity(lc.len());
+    for (i, &c) in chars.iter().enumerate() {
+        if c == '.'
+            && i > 0
+            && chars[i - 1].is_alphanumeric()
+            && chars.get(i + 1).is_some_and(|n| n.is_alphanumeric())
+        {
+            continue;
+        }
+        normalized.push(if c == '-' || c == '_' { ' ' } else { c });
+    }
+    let tokens: Vec<&str> = normalized
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|t| !t.is_empty())
+        .collect();
+
+    // Single-token keywords; a trailing digit run is ignored so glued
+    // forms like `OTP123456` hit exactly as the compiled pattern's
+    // `otp[0-9]*` does, while `footpath`/`pincode` never match.
+    const SINGLE: [&str; 11] = [
+        "otp", "motp", "totp", "passcode", "password", "passwd", "pin", "cvv", "mpin", "tpin",
+        "token",
+    ];
+    if tokens.iter().any(|t| {
+        SINGLE
+            .iter()
+            .any(|kw| t.trim_end_matches(|c: char| c.is_ascii_digit()) == *kw)
+    }) {
+        return true;
+    }
+    // Consecutive-token phrases (separator-proof: any of space/tab/hyphen
+    // between the words tokenizes identically).
+    const PHRASES: [&[&str]; 16] = [
+        &["pass", "code"],
+        &["verification", "code"],
+        &["verification", "pin"],
+        &["security", "code"],
+        &["secret", "code"],
+        &["secret", "pin"],
+        &["authentication", "code"],
+        &["auth", "code"],
+        &["upi", "pin"],
+        &["one", "time", "password"],
+        &["one", "time", "passcode"],
+        &["2fa", "code"],
+        &["confirmation", "code"],
+        &["transaction", "password"],
+        &["do", "not", "share"],
+        &["never", "share"],
+    ];
+    if PHRASES.iter().any(|phrase| {
+        tokens
+            .windows(phrase.len())
+            .any(|w| w.iter().zip(phrase.iter()).all(|(t, p)| t == p))
+    }) {
+        return true;
+    }
+    // Spaced-out initials: runs of single-char tokens spelling a keyword.
+    for n in [3usize, 4] {
+        if tokens.len() >= n {
+            for w in tokens.windows(n) {
+                if w.iter().all(|t| t.chars().count() == 1) {
+                    let joined: String = w.concat();
+                    if ["otp", "pin", "cvv", "mpin", "tpin"].contains(&joined.as_str()) {
+                        return true;
+                    }
+                }
+            }
+        }
+    }
+    // Spaced-out long keywords: maximal runs of >=3 single-char tokens,
+    // concatenated and matched exactly (trailing digits stripped, so a
+    // fully spaced `p a s s w o r d 1 2 3` still hits `password`).
+    const SPACED_SECRETS: [&str; 9] = [
+        "otp", "pin", "cvv", "mpin", "tpin", "password", "passwd", "passcode", "token",
+    ];
+    let mut i = 0;
+    while i < tokens.len() {
+        if tokens[i].chars().count() == 1 {
+            let start = i;
+            while i < tokens.len() && tokens[i].chars().count() == 1 {
+                i += 1;
+            }
+            if i - start >= 3 {
+                let run: String = tokens[start..i].concat();
+                let stripped = run.trim_end_matches(|c: char| c.is_ascii_digit());
+                if SPACED_SECRETS
+                    .iter()
+                    .any(|kw| run == *kw || stripped == *kw)
+                {
+                    return true;
+                }
+            }
+        } else {
+            i += 1;
+        }
+    }
+    false
+}
+
+/// Upcoming/pre-debit markers (the compiled pattern's group 5, lines
+/// above): money is scheduled or in flight, nothing has moved yet.
+/// `text` is expected already-lowercased by the caller.
+pub(crate) fn is_upcoming_notice(lc: &str) -> bool {
+    if [
+        "autopay scheduled",
+        "auto-pay scheduled",
+        "autopay reminder",
+        "auto-pay reminder",
+        "upcoming autopay",
+        "upcoming auto-pay",
+        "upcoming debit",
+        "upcoming mandate",
+        "mandate reminder",
+        "mandate created",
+        "mandate paused",
+        "mandate revoked",
+        "pre-debit",
+        "pre debit",
+        "predebit",
+        "pre-transaction notification",
+        "scheduled for",
+        "scheduled on",
+        "scheduled to be debited",
+        "scheduled to be deducted",
+        "scheduled to be charged",
+        "due to be debited",
+        "due to be deducted",
+        "due to be charged",
+        "will be debited",
+        "will be deducted",
+        "will be charged",
+        "will be credited",
+        "in progress",
+        "processing payment",
+    ]
+    .iter()
+    .any(|m| lc.contains(m))
+    {
+        return true;
+    }
+    let tokens = word_tokens(lc);
+    tokens.contains(&"pending") || tokens.contains(&"initiated") || tokens.contains(&"processing")
 }
 
 /// True if `text` is a non-transaction message. The pattern is static and

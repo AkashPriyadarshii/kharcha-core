@@ -202,7 +202,194 @@ fn low_charge_charged_before_emi_anchor_books_charge() {
     assert!(!p.is_income);
 }
 
+// GAP2 (CR fee-after-debit): amount + settled verb precede the charge
+// label within the same clause ("Rs 590 debited as a bounce charge").
+#[test]
+fn gap2_debit_failed_amount_debited_as_bounce_charge_books_charge() {
+    let p = payment(
+        "Debit failed for EMI Rs 21,400. Rs 590 debited as a bounce charge. Ref 123456789012",
+    );
+    assert_eq!(p.amount_paise, 59000);
+    assert_ne!(p.amount_paise, 2140000);
+    assert!(!p.is_income);
+}
+
+#[test]
+fn gap2_debit_failed_amount_charged_as_bounce_fee_books_fee() {
+    let p =
+        payment("Debit failed for EMI Rs 21,400. Rs 590 charged as a bounce fee. Ref 123456789012");
+    assert_eq!(p.amount_paise, 59000);
+    assert!(!p.is_income);
+}
+
+// CR Minor (transfer destination ownership): a payment to a friend's
+// account is an expense, never TRANSFER, even with savings/current words.
+#[test]
+fn transfer_to_friends_current_account_is_expense_not_transfer() {
+    let p = payment(
+        "Rs 500 transferred from your savings A/c XX1111 to your friend's current A/c XX2222. Ref 667788990015",
+    );
+    assert_eq!(p.amount_paise, 50000);
+    assert!(!p.is_income);
+    assert_ne!(p.payment_method.as_deref(), Some("TRANSFER"));
+}
+
+// CR Minor (transfer note roles): masks bind to from/to clauses, not order.
+#[test]
+fn credited_to_savings_from_current_note_binds_mask_roles() {
+    let p = payment(
+        "Rs 500 credited to your savings A/c XX2222 from your current A/c XX1111. Ref 667788990016",
+    );
+    assert_eq!(p.amount_paise, 50000);
+    assert!(!p.is_income);
+    assert_eq!(p.payment_method.as_deref(), Some("TRANSFER"));
+    assert_eq!(p.note.as_deref(), Some("from 1111 to 2222"));
+}
+
+#[test]
+fn transfer_with_unclear_mask_roles_omits_directional_note() {
+    let p = payment(
+        "Rs 500 transferred between A/c XX1111 and A/c XX2222 towards own account transfer. Ref 667788990017",
+    );
+    assert_eq!(p.amount_paise, 50000);
+    assert_eq!(p.payment_method.as_deref(), Some("TRANSFER"));
+    assert_eq!(p.note, None);
+}
+
+// HIGH wrong-direction: credited INTO your account FROM a friend's account
+// is income, never an own-account TRANSFER leg.
+#[test]
+fn credited_from_friends_account_to_yours_is_income_not_transfer() {
+    let p = payment(
+        "Rs 500 credited from your friend's A/c XX1111 to your savings A/c XX2222. Ref 667788990018",
+    );
+    assert_eq!(p.amount_paise, 50000);
+    assert!(p.is_income);
+    assert_ne!(p.payment_method.as_deref(), Some("TRANSFER"));
+}
+
+#[test]
+fn credited_from_friend_account_no_your_source_is_income_not_transfer() {
+    let p = payment(
+        "Rs 500 credited from friend's A/c XX1111 to your savings A/c XX2222. Ref 667788990019",
+    );
+    assert_eq!(p.amount_paise, 50000);
+    assert!(p.is_income);
+    assert_ne!(p.payment_method.as_deref(), Some("TRANSFER"));
+}
+
+// MED post-mask possessive: destination account is the friend's via a
+// tail after the mask, so the leg is an expense, never TRANSFER.
+#[test]
+fn transfer_to_your_current_account_of_your_friend_is_expense() {
+    let p = payment(
+        "Rs 500 transferred from your savings A/c XX1111 to your current A/c XX2222 of your friend Rahul. Ref 667788990020",
+    );
+    assert_eq!(p.amount_paise, 50000);
+    assert!(!p.is_income);
+    assert_ne!(p.payment_method.as_deref(), Some("TRANSFER"));
+}
+
+#[test]
+fn transfer_to_your_current_account_of_named_person_is_expense() {
+    let p = payment(
+        "Rs 500 transferred from your savings A/c XX1111 to your current A/c XX2222 of Rahul. Ref 667788990021",
+    );
+    assert_eq!(p.amount_paise, 50000);
+    assert!(!p.is_income);
+    assert_ne!(p.payment_method.as_deref(), Some("TRANSFER"));
+}
+
+// LOW explicit self-transfer with 0-1 masks: kind TRANSFER, note None
+// (masks not both bound); direction stays the conservative expense leg.
+#[test]
+fn self_transfer_label_zero_masks_is_transfer_kind() {
+    let p = payment(
+        "Rs 500 transferred to your own savings account as a self transfer. Ref 667788990022",
+    );
+    assert_eq!(p.amount_paise, 50000);
+    assert!(!p.is_income);
+    assert_eq!(p.payment_method.as_deref(), Some("TRANSFER"));
+    assert_eq!(p.note, None);
+}
+
+#[test]
+fn self_transfer_label_one_mask_is_transfer_kind_no_note() {
+    let p = payment(
+        "Rs 500 transferred from your savings A/c XX1111 to your own savings account. Self transfer. Ref 667788990023",
+    );
+    assert_eq!(p.amount_paise, 50000);
+    assert!(!p.is_income);
+    assert_eq!(p.payment_method.as_deref(), Some("TRANSFER"));
+    assert_eq!(p.note, None);
+}
+
+// MED-LOW fee label in the immediately following sentence.
+#[test]
+fn debit_failed_amount_debited_bounce_charge_applied_next_sentence_books_charge() {
+    let p = payment(
+        "Debit failed for EMI Rs 21,400. Rs 590 debited. Bounce charge applied. Ref 123456789012",
+    );
+    assert_eq!(p.amount_paise, 59000);
+    assert_ne!(p.amount_paise, 2140000);
+    assert!(!p.is_income);
+}
+
+#[test]
+fn debit_failed_amount_debited_bounce_charge_applicable_next_sentence_not_booked() {
+    rejected(
+        "Debit failed for EMI Rs 21,400. Rs 590 debited. Bounce charge applicable. Ref 123456789012",
+    );
+}
+
 #[test]
 fn low_emi_bounce_without_pre_anchor_charge_not_booked() {
     rejected("EMI of Rs 21,400 couldn't be debited due to insufficient funds. Ref 123456789012");
+}
+
+// R1: post-mask possessive tail in the NEXT sentence names the owner, so
+// the leg is an expense to that person, never an own-account TRANSFER.
+#[test]
+fn transfer_next_sentence_named_owner_tail_is_expense_not_transfer() {
+    let p = payment(
+        "Rs 500 transferred from your savings A/c XX1111 to your current A/c XX2222. This is Rahul's account. Ref 667788990030",
+    );
+    assert_eq!(p.amount_paise, 50000);
+    assert!(!p.is_income);
+    assert_ne!(p.payment_method.as_deref(), Some("TRANSFER"));
+}
+
+// R1: comma-tail possessive (`… A/c XX2222, Rahul's account`) likewise.
+#[test]
+fn transfer_comma_tail_named_owner_is_expense_not_transfer() {
+    let p = payment(
+        "Rs 500 transferred from your savings A/c XX1111 to your current A/c XX2222, Rahul's account. Ref 667788990031",
+    );
+    assert_eq!(p.amount_paise, 50000);
+    assert!(!p.is_income);
+    assert_ne!(p.payment_method.as_deref(), Some("TRANSFER"));
+}
+
+// R2: amount-first self-transfer label with bound masks books as
+// TRANSFER (label position-insensitive; no spend verb needed).
+#[test]
+fn amount_first_self_transfer_label_books_transfer() {
+    let p = payment(
+        "Rs 500 self transfer from your current A/c XX1111 to your savings XX2222. Ref 667788990032",
+    );
+    assert_eq!(p.amount_paise, 50000);
+    assert!(!p.is_income);
+    assert_eq!(p.payment_method.as_deref(), Some("TRANSFER"));
+}
+
+// R2: negated self-transfer label is ignored and a named-person
+// destination possessive (`Rahul's current A/c`) blocks TRANSFER.
+#[test]
+fn negated_self_transfer_label_named_dest_is_expense_not_transfer() {
+    let p = payment(
+        "Rs 500 transferred from your savings A/c XX1111 to Rahul's current A/c XX2222. Self transfer not allowed. Ref 667788990033",
+    );
+    assert_eq!(p.amount_paise, 50000);
+    assert!(!p.is_income);
+    assert_ne!(p.payment_method.as_deref(), Some("TRANSFER"));
 }

@@ -40,6 +40,18 @@ pub fn parse_capture(
     engine::parse(&sms_body, &sender, timestamp_ms)
 }
 
+/// Structured outcome for one capture (K2-2): closed kind + confidence +
+/// reason codes + optional evidence snippet. `payment` matches
+/// `parse_capture` exactly; the legacy exports stay behavior-identical.
+#[uniffi::export]
+pub fn parse_capture_outcome(
+    sms_body: String,
+    sender: String,
+    timestamp_ms: i64,
+) -> crate::outcome::ParseOutcome {
+    crate::outcome::parse_outcome(&sms_body, &sender, timestamp_ms)
+}
+
 #[uniffi::export]
 pub fn parse_captures(items: Vec<CaptureInput>) -> Vec<Option<ParsedTransaction>> {
     // Route through engine::parse_batch, not a bare map (audit): the batch
