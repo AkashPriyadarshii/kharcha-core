@@ -170,6 +170,31 @@ fn own_transfer_note_requires_explicit_account_roles() {
 }
 
 #[test]
+fn failed_emi_books_the_settled_fee_in_either_word_order() {
+    for text in [
+        "Debit failed for EMI of Rs 21,400. Rs. 590.50 was debited as a fee. Available balance Rs 4,000.",
+        "Charged Rs 590.50 as a fee; EMI of Rs 21,400 was not debited.",
+        "EMI of Rs 21,400 returned unpaid. Return charge of Rs 590.50 debited.",
+    ] {
+        let p = parsed(text);
+        assert_eq!(p.amount_paise, 59050, "{text}");
+        assert!(!p.is_income, "{text}");
+    }
+}
+
+#[test]
+fn failed_emi_does_not_mix_fee_details_across_clauses() {
+    for text in [
+        "Debit failed for EMI of Rs 21,400. Fee of Rs 590 is applicable. Account was debited.",
+        "Debit failed for EMI of Rs 21,400. Bounce fee debited. Available balance Rs 4,000.",
+        "Debit failed for EMI of Rs 21,400; fee of Rs 590 was not charged.",
+        "Could not be\ndebited for EMI of Rs 21,400 due to an overdue fee.",
+    ] {
+        assert!(parse_upi_notification(text).is_none(), "{text}");
+    }
+}
+
+#[test]
 fn failed_emi_requires_a_completed_fee_debit() {
     for text in [
         "Debit failed for EMI of Rs 21,400. Fee of Rs 590 will be debited. Ref 123456789012",
@@ -181,6 +206,12 @@ fn failed_emi_requires_a_completed_fee_debit() {
             "must not book: {text}"
         );
     }
+
+    let settled = parsed(
+        "Debit failed for EMI of Rs 21,400. Fee of Rs 900 will be debited. Rs 590 was charged as a fee.",
+    );
+    assert_eq!(settled.amount_paise, 59000);
+    assert!(!settled.is_income);
 
     for fee in ["Fee of Rs 590 debited", "Fee of Rs. 590.00 charged"] {
         let p = parsed(&format!(

@@ -196,6 +196,18 @@ fn has_completed_refund_credit(text: &str) -> bool {
         })
 }
 
+pub(crate) fn has_completed_word(text: &str, verbs: &[&str]) -> bool {
+    let tokens = word_tokens(text);
+    tokens.iter().enumerate().any(|(i, tok)| {
+        verbs.contains(tok)
+            && !tokens[..i]
+                .iter()
+                .rev()
+                .take(3)
+                .any(|prior| token_is_negation(prior) || token_is_prospective_marker(prior))
+    })
+}
+
 fn has_completed_fee_debit(text: &str) -> bool {
     // Keep currency abbreviations and punctuation within amounts intact.
     static CLAUSE: LazyLock<Regex> = LazyLock::new(|| {
@@ -212,14 +224,7 @@ fn has_completed_fee_debit(text: &str) -> bool {
                     "charge" | "charges" | "penalty" | "penalties" | "penal" | "fee" | "fees"
                 )
             })
-            && tokens.iter().enumerate().any(|(i, tok)| {
-                matches!(*tok, "debited" | "charged")
-                    && !tokens[..i]
-                        .iter()
-                        .rev()
-                        .take(3)
-                        .any(|prior| token_is_negation(prior) || token_is_prospective_marker(prior))
-            })
+            && has_completed_word(clause, &["debited", "charged"])
     })
 }
 
