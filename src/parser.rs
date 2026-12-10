@@ -436,15 +436,24 @@ fn is_sentence_term_at(text: &str, idx: usize, c: char) -> bool {
 }
 
 fn sentence_bounds(text: &str, start: usize, end: usize) -> (usize, usize) {
+    sentence_bounds_at(text, start, end, |i, c| is_sentence_term_at(text, i, c))
+}
+
+fn sentence_bounds_at(
+    text: &str,
+    start: usize,
+    end: usize,
+    is_term: impl Fn(usize, char) -> bool,
+) -> (usize, usize) {
     let sentence_start = text[..start]
         .char_indices()
         .rev()
-        .find(|(i, c)| is_sentence_term_at(text, *i, *c))
+        .find(|(i, c)| is_term(*i, *c))
         .map(|(i, c)| i + c.len_utf8())
         .unwrap_or(0);
     let sentence_end = text[end..]
         .char_indices()
-        .find(|(off, c)| is_sentence_term_at(text, end + off, *c))
+        .find(|(off, c)| is_term(end + off, *c))
         .map(|(off, _)| end + off)
         .unwrap_or(text.len());
     (sentence_start, sentence_end)
@@ -626,16 +635,22 @@ fn extract_due_ms(text: &str) -> Option<i64> {
             for (cand_start, cand_end, ms) in candidates {
                 let Some(ms) = ms else { continue };
                 let global_end = label_end + cand_end;
-                // Any date followed within ~24 chars by "statement date" is
-                // a statement date, regardless of an intervening comma.
+                // An adjacent "statement date" can label this date through
+                // a comma, but a sentence-ending period breaks the link.
                 let lookahead: String = text[global_end..].chars().take(24).collect();
                 let normalized = lookahead
                     .to_lowercase()
                     .split_whitespace()
                     .collect::<Vec<_>>()
                     .join(" ");
-                let normalized = normalized.trim_start_matches([',', ';', ':']);
-                if normalized.contains("statement date") {
+                let normalized =
+                    normalized.trim_start_matches(|c: char| c.is_whitespace() || ",;:".contains(c));
+                if normalized
+                    .strip_prefix("statement date")
+                    .is_some_and(|rest| {
+                        !rest.starts_with(|c: char| c.is_alphanumeric() || c == '_')
+                    })
+                {
                     continue;
                 }
                 let better = match best {
@@ -1517,10 +1532,19 @@ fn find_amount_settled_charge_after<'a>(
     // failed EMI figure (previous sentence / before the anchor) can never
     // be chosen, and a penalty merely "applicable" (no settled verb in its
     // sentence) still books nothing.
+    // A period inside a currency amount (e.g. "Rs. 590") cannot split
+    // the debit or the fee label from that amount.
+    let is_term = |i, c| {
+        is_sentence_term_at(text, i, c)
+            && !(c == '.'
+                && amounts
+                    .get(amounts.partition_point(|m| m.end() <= i))
+                    .is_some_and(|m| m.start() <= i))
+    };
     for debited in find_all(&DEBITED_WORD_RE, &text[was_not_end..]) {
         let d_start = was_not_end + debited.start();
         let d_end = was_not_end + debited.end();
-        let (s_start, s_end) = sentence_bounds(text, d_start, d_end);
+        let (s_start, s_end) = sentence_bounds_at(text, d_start, d_end, is_term);
         let Some(amount) = amounts
             .iter()
             .rev()
@@ -1531,21 +1555,34 @@ fn find_amount_settled_charge_after<'a>(
         if !is_match(&COMPLETED_DEBIT_GAP_RE, &text[amount.end()..d_start]) {
             continue;
         }
+        let Some(raw) = amount_capture_from_match(*amount) else {
+            continue;
+        };
         let Some(charge) = CHARGE_WORD_RE.find_at(text, d_end) else {
             continue;
         };
         if charge.start() >= s_end {
-            // Fee label in the immediately following sentence only when
-            // that sentence carries a settled verb ("Bounce charge
-            // applied.") — a merely applicable charge books nothing.
-            let (ns_start, ns_end) = sentence_bounds(text, charge.start(), charge.end());
+            // An adjacent fee label needs a settled verb, and any amounts
+            // in its sentence must agree with the preceding debit.
+            let (ns_start, ns_end) =
+                sentence_bounds_at(text, charge.start(), charge.end(), is_term);
             let immediate = ns_start > s_end && ns_start - s_end <= 2;
-            let next_lower = span_of(text, ns_start, ns_end).to_lowercase();
+            let next = span_of(text, ns_start, ns_end);
+            let next_lower = next.to_lowercase();
             if !immediate || !has_completed_word(&next_lower, &["applied", "debited", "charged"]) {
                 continue;
             }
+            let Some(debit_paise) = parse_amount_paise(Some(&raw.replace(',', ""))) else {
+                continue;
+            };
+            if AMOUNT_RE
+                .captures_iter(next)
+                .any(|fee| parse_amount_paise(Some(&fee[1].replace(',', ""))) != Some(debit_paise))
+            {
+                continue;
+            }
         }
-        return amount_capture_from_match(*amount);
+        return Some(raw);
     }
     None
 }

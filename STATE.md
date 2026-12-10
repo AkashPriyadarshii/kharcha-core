@@ -6,9 +6,11 @@
 
 <!-- coderabbit-ai-generated:v1 -->
 
-<!-- coderabbit-ai-generated-section:v1:28dcebadde7fb4bb39d78428f5f166ab169a70239d6ea4cbc9433b86e8e5bb03 -->
+<!-- coderabbit-ai-generated-section:v1:aec9ab16b2fbf9b6551ecbaeadafbf88f9baf92eacb8844b50108c3c3de80bbd -->
 
 ## Current status
+
+- Adjacent EMI fee labels can confirm a debit when they omit a fee amount or repeat the same amount. A conflicting fee amount prevents the fallback from booking the debit.
 
 - Hold handling recognises completed paid clauses in authorisation alerts. Prospective or negated paid wording still leaves the hold in place.
 
@@ -21,11 +23,13 @@
 
 <!-- coderabbit-ai-generated:v1 -->
 
-<!-- coderabbit-ai-generated-section:v1:f12424c354d888aca25666aed5f781fa1f137ebeede0cc1a6606ee9251ddbc87 -->
+<!-- coderabbit-ai-generated-section:v1:ea407a14f042a1bda8ad5831194ad5b7e7c0d86cdead4b72bca95cd98bc8cbec -->
 
 Bill headers can accompany a settled charge. Future payment wording such as “will be charged” still prevents booking. Standalone card bill notices with labels such as “payment due” or “minimum payable” reach bill extraction without booking a debit.
 
 First debit notices are classified as upcoming and do not produce a payment.
+
+Card bill extraction keeps the due date when a separate sentence starts with “Statement date.” A comma followed by “statement date” can still label the preceding date.
 
 <!-- /coderabbit-ai-generated:v1 -->
 

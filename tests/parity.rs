@@ -269,6 +269,38 @@ fn failed_emi_does_not_mix_fee_details_across_clauses() {
 }
 
 #[test]
+fn failed_emi_adjacent_fee_label_requires_matching_amounts() {
+    let debit = "Debit failed for EMI of Rs 21,400. Rs 590 debited.";
+    for fee in [
+        "Bounce charge applied",
+        "Bounce charge of Rs. 590.00 applied",
+    ] {
+        let p = parsed(&format!("{debit} {fee}. Ref 123456789012"));
+        assert_eq!(p.amount_paise, 59000, "{fee}");
+        assert!(!p.is_income, "{fee}");
+    }
+
+    for fee in [
+        "Bounce charge of Rs 900 applied",
+        "Bounce charge applied: Rs. 900",
+        "Bounce charge of Rs 590 applied, total fee Rs 900",
+    ] {
+        assert!(
+            parse_upi_notification(&format!("{debit} {fee}. Ref 123456789012")).is_none(),
+            "{fee}"
+        );
+    }
+
+    let debit = "Debit failed for EMI of Rs 21,400. Rs. 900 will be debited, Rs. 590 was charged.";
+    let matching = parsed(&format!("{debit} Bounce charge of Rs. 590.00 applied."));
+    assert_eq!(matching.amount_paise, 59000);
+    assert!(!matching.is_income);
+    assert!(
+        parse_upi_notification(&format!("{debit} Bounce charge of Rs. 900 applied.")).is_none()
+    );
+}
+
+#[test]
 fn failed_emi_requires_a_completed_fee_debit() {
     for text in [
         "Debit failed for EMI of Rs 21,400. Fee of Rs 590 will be debited. Ref 123456789012",
@@ -542,6 +574,16 @@ fn card_bill_due_date_respects_clause_separators() {
         let outcome = kharcha_core::parse_outcome(&body, "AD-MERIDNB-T", 1_700_000_000_000);
         assert_eq!(outcome.card_bill.unwrap().due_ms, expected, "{body}");
     }
+}
+
+#[test]
+fn statement_date_in_next_sentence_preserves_card_due_date() {
+    let body =
+        "Your credit card total due Rs 500. Due on 25-Aug-2026. Statement date: 01-Aug-2026.";
+    let outcome = kharcha_core::parse_outcome(body, "AD-MERIDNB-T", 1_700_000_000_000);
+    assert_eq!(outcome.kind, "card_bill");
+    assert!(outcome.payment.is_none());
+    assert_eq!(outcome.card_bill.unwrap().due_ms, Some(1_787_616_000_000));
 }
 
 #[test]
