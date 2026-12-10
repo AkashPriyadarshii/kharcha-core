@@ -847,3 +847,22 @@ fn international_nipl_upi() {
     assert_eq!(p.upi_ref.as_deref(), Some("429312345678"));
     assert_eq!(p.payment_method.as_deref(), Some("INTERNATIONAL_UPI"));
 }
+
+#[test]
+fn transfer_requires_destination_ownership() {
+    for destination in ["your friend's current A/c", "your friend’s current A/c"] {
+        let p = parsed(&format!(
+            "Rs 4,000 transferred from your savings A/c XX1111 to {destination} XX2222. Ref 667788990013"
+        ));
+        assert_eq!(p.amount_paise, 400_000);
+        assert!(!p.is_income);
+        assert_ne!(p.payment_method.as_deref(), Some("TRANSFER"));
+    }
+
+    let p = parsed(
+        "Rs 4,000 transferred from your savings A/c XX1111 to your current A/c XX2222. Ref 667788990013",
+    );
+    assert!(!p.is_income);
+    assert_eq!(p.payment_method.as_deref(), Some("TRANSFER"));
+    assert_eq!(p.note.as_deref(), Some("from 1111 to 2222"));
+}

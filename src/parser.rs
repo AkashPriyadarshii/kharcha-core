@@ -163,6 +163,18 @@ static_re!(
     )
 );
 static_re!(
+    OWN_TRANSFER_LABEL_RE,
+    r"\b(?:self transfer|own account transfer)\b"
+);
+static_re!(
+    OWN_TRANSFER_FROM_RE,
+    r"\bfrom\s+your\s+(?:own\s+)?(?:(?:savings|current)\s+)?$"
+);
+static_re!(
+    OWN_TRANSFER_TO_RE,
+    r"^\s+(?:and\s+credited\s+)?to\s+(?:your\s+(?:own\s+)?|own\s+)(?:(?:savings|current)\s+)?$"
+);
+static_re!(
     CARD_MASK_RE,
     r"(?:credit card|rupay card|rupay cc|rupay|credit line|credit line on upi)[ \t\n\x0B\f\r]+(?:a/c[ \t\n\x0B\f\r]+)?(?:ending[ \t\n\x0B\f\r]+)?(?:[xX*•●\-]*)([0-9]{3,6})\b"
 );
@@ -684,32 +696,24 @@ pub fn parse_upi_notification(text: &str) -> Option<ParsedPayment> {
     // a from-your-X to your-Y phrasing). The binary direction model cannot
     // type a transfer, so the leg is pinned expense-side and typed via
     // payment_method/note below — never booked as income.
-    let all_masks: Vec<String> = find_all(&ACCOUNT_MASK_RE, clean)
-        .iter()
-        .filter_map(|m| {
-            let span = span_of(clean, m.start(), m.end());
-            captures(&ACCOUNT_MASK_RE, span).and_then(|c| group(&c, 1))
-        })
-        .collect();
-    let distinct_masks: Vec<&String> = {
-        let mut v: Vec<&String> = Vec::new();
-        for m in &all_masks {
-            if !v.contains(&m) {
-                v.push(m);
-            }
+    let mut distinct_masks = Vec::new();
+    for caps in ACCOUNT_MASK_RE.captures_iter(clean) {
+        if let (Some(account), Some(mask)) = (caps.get(0), caps.get(1))
+            && !distinct_masks
+                .iter()
+                .any(|(seen, _)| *seen == mask.as_str())
+        {
+            distinct_masks.push((mask.as_str(), account));
         }
-        v
+    }
+    let is_own_transfer = match distinct_masks.as_slice() {
+        [(_, from), (_, to), ..] => {
+            is_match(&OWN_TRANSFER_LABEL_RE, clean)
+                || (is_match(&OWN_TRANSFER_FROM_RE, prefix_of(clean, from.start()))
+                    && is_match(&OWN_TRANSFER_TO_RE, span_of(clean, from.end(), to.start())))
+        }
+        _ => false,
     };
-    let is_own_transfer = distinct_masks.len() >= 2
-        && (lower.contains("self transfer")
-            || lower.contains("own account")
-            // Bare "from your ... to your ..." also matches P2P sends to a
-            // person ("to your friend's A/c"); require both account-type
-            // words before treating the legs as own-account.
-            || (lower.contains("from your")
-                && lower.contains("to your")
-                && lower.contains("savings")
-                && lower.contains("current")));
     let is_income = if is_own_transfer { false } else { is_income };
 
     // 3. Merchant extraction.
@@ -948,7 +952,7 @@ pub fn parse_upi_notification(text: &str) -> Option<ParsedPayment> {
         if distinct_masks.len() >= 2 {
             note = Some(format!(
                 "from {} to {}",
-                distinct_masks[0], distinct_masks[1]
+                distinct_masks[0].0, distinct_masks[1].0
             ));
         }
     } else if !is_income && is_investment_wording(&lower) {

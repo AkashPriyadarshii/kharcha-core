@@ -27,9 +27,11 @@ Recent landed work (local, measured):
 
 <!-- coderabbit-ai-generated:v1 -->
 
-<!-- coderabbit-ai-generated-section:v1:43ae361fbcfa0d2d046c85789cddabc0093afbff9a56d80637a34f3ef0dfe0da -->
+<!-- coderabbit-ai-generated-section:v1:1699473f9ae7e7fe936f7b9738f8a8834aa8cb9ecbcb29fca1491aed44660ba4 -->
 
 Working tree: the failed EMI exception requires a completed debit in the fee clause. Future fee notices remain unbooked.
+
+Own-account transfer detection now checks ownership at the masked destination account or requires explicit self transfer wording.
 
 <!-- /coderabbit-ai-generated:v1 -->
 
