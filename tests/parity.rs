@@ -524,6 +524,7 @@ fn spam_rejections() {
         "Your Vi pack validity ending today. Plz recharge with 299 immediately.",
         "Reminder: Electricity bill of Rs 1,450 is due on 30-Aug. Pay now to avoid disconnection.",
         "Your Credit Card bill of INR 12,500.00 is generated. Due date: 15-SEP-26.",
+        "Your credit card payment due 25-Aug-2026 Rs 1,000.",
         "Payment reminder: Rs 599 is due for your broadband account.",
         "OTP for transaction of INR 450.00 at Zomato is 928301. Do not share OTP with anyone.",
         "Your verification code for payment of Rs 1,000 is 445566.",

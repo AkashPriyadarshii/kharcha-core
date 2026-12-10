@@ -19,9 +19,9 @@
 
 <!-- coderabbit-ai-generated:v1 -->
 
-<!-- coderabbit-ai-generated-section:v1:ef3d06ee5adf8e58a1483e7da861ef81fa853c79ccfe402d01ee7325a082c4bd -->
+<!-- coderabbit-ai-generated-section:v1:f12424c354d888aca25666aed5f781fa1f137ebeede0cc1a6606ee9251ddbc87 -->
 
-Bill headers can accompany a settled charge. Future payment wording such as “will be charged” still prevents booking.
+Bill headers can accompany a settled charge. Future payment wording such as “will be charged” still prevents booking. Standalone card bill notices with labels such as “payment due” or “minimum payable” reach bill extraction without booking a debit.
 
 First debit notices are classified as upcoming and do not produce a payment.
 

@@ -414,6 +414,16 @@ pub(crate) fn strip_strong_promo_sentences(text: &str) -> (String, bool) {
 }
 
 pub(crate) fn is_bill_notice_only(text: &str) -> bool {
+    // Amount labels that can identify a notice without a separate due-date
+    // or statement header. Match the extractor's ASCII whitespace.
+    static EXTRA_AMOUNT_LABELS: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(concat!(
+            r"\b(?:(?:payment[ \t\n\x0B\f\r]+due|amount[ \t\n\x0B\f\r]+payable|payable[ \t\n\x0B\f\r]+amount|total[ \t\n\x0B\f\r]+bill)",
+            r"|(?:minimum|min)[ \t\n\x0B\f\r]+payable|minimum[ \t\n\x0B\f\r]+payment",
+            r"|(?:pay|payment[ \t\n\x0B\f\r]+of)[ \t\n\x0B\f\r]+at[ \t\n\x0B\f\r]+least)\b",
+        ))
+        .expect("static bill amount labels")
+    });
     let has_bill_marker = [
         "outstanding amount",
         "outstanding",
@@ -436,7 +446,8 @@ pub(crate) fn is_bill_notice_only(text: &str) -> bool {
         "overdue",
     ]
     .iter()
-    .any(|m| text.contains(m));
+    .any(|m| text.contains(m))
+        || EXTRA_AMOUNT_LABELS.is_match(text);
     if !has_bill_marker {
         return false;
     }
