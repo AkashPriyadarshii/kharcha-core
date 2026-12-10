@@ -51,6 +51,18 @@ fn release_notes_select_exact_tag() {
     use std::io::Write;
     use std::process::{Command, Stdio};
 
+    // AWK is not a documented Windows prerequisite: skip (pass) where it
+    // is unavailable; run with full assertions wherever it exists.
+    if Command::new("awk")
+        .arg("--version")
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .is_err()
+    {
+        return;
+    }
+
     let changelog = "## Unreleased\nfuture\n## v0.2.0 — date\nrelease\n## v0.2.0-rc.1 — date\nprerelease\n## v0.1.0 — date\nold\n## v0.2.0 — more\nmore release\n";
     let select = |tag: &str| {
         let mut child = Command::new("awk")

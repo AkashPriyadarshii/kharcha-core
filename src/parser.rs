@@ -635,8 +635,10 @@ fn extract_due_ms(text: &str) -> Option<i64> {
             for (cand_start, cand_end, ms) in candidates {
                 let Some(ms) = ms else { continue };
                 let global_end = label_end + cand_end;
-                // An adjacent "statement date" can label this date through
-                // a comma, but a sentence-ending period breaks the link.
+                // A "statement date" that immediately labels this date
+                // (through a comma/semicolon) vetoes it; a sentence-ending
+                // period breaks the link, so a statement date in the next
+                // sentence leaves the due date intact.
                 let lookahead: String = text[global_end..].chars().take(24).collect();
                 let normalized = lookahead
                     .to_lowercase()
@@ -1494,6 +1496,10 @@ fn amount_capture_from_match(m: regex::Match<'_>) -> Option<String> {
     captures(&AMOUNT_RE, m.as_str()).and_then(|c| group(&c, 1))
 }
 
+fn is_balance_prefixed_amount(text: &str, amount_start: usize) -> bool {
+    is_match(&BALANCE_PREFIX_RE, prefix_of(text, amount_start))
+}
+
 fn find_pre_anchor_charge_amount<'a>(
     text: &str,
     was_not: &regex::Match<'_>,
@@ -1513,7 +1519,9 @@ fn find_pre_anchor_charge_amount<'a>(
         .into_iter()
         .rev()
         .find_map(|verb| {
-            let amount = amounts.iter().rev().find(|m| m.end() <= verb.start())?;
+            let amount = amounts.iter().rev().find(|m| {
+                m.end() <= verb.start() && !is_balance_prefixed_amount(text, m.start())
+            })?;
             is_match(&COMPLETED_DEBIT_GAP_RE, &text[amount.end()..verb.start()])
                 .then(|| amount_capture_from_match(*amount))
                 .flatten()
@@ -1545,11 +1553,12 @@ fn find_amount_settled_charge_after<'a>(
         let d_start = was_not_end + debited.start();
         let d_end = was_not_end + debited.end();
         let (s_start, s_end) = sentence_bounds_at(text, d_start, d_end, is_term);
-        let Some(amount) = amounts
-            .iter()
-            .rev()
-            .find(|m| m.start() >= s_start && m.end() <= d_start && m.start() >= was_not_end)
-        else {
+        let Some(amount) = amounts.iter().rev().find(|m| {
+            m.start() >= s_start
+                && m.end() <= d_start
+                && m.start() >= was_not_end
+                && !is_balance_prefixed_amount(text, m.start())
+        }) else {
             continue;
         };
         if !is_match(&COMPLETED_DEBIT_GAP_RE, &text[amount.end()..d_start]) {
@@ -1562,8 +1571,10 @@ fn find_amount_settled_charge_after<'a>(
             continue;
         };
         if charge.start() >= s_end {
-            // An adjacent fee label needs a settled verb, and any amounts
-            // in its sentence must agree with the preceding debit.
+            // Fee label in the immediately following sentence only when
+            // that sentence carries a settled verb ("Bounce charge
+            // applied.") — a merely applicable charge books nothing. Any
+            // amount the label sentence states must agree with this debit.
             let (ns_start, ns_end) =
                 sentence_bounds_at(text, charge.start(), charge.end(), is_term);
             let immediate = ns_start > s_end && ns_start - s_end <= 2;
@@ -1585,6 +1596,31 @@ fn find_amount_settled_charge_after<'a>(
         return Some(raw);
     }
     None
+}
+
+fn settled_fee_in_failed_clause(body: &str, fail_end: usize) -> Option<String> {
+    // A labelled fee whose completed verb and amount both follow the
+    // failure phrase ("...was not debited but return charge of Rs 590
+    // was debited") survives the failed clause; the failed EMI amount
+    // (before the failure phrase) and balance figures never qualify.
+    let label = CHARGE_WORD_RE.find_at(body, fail_end)?;
+    let lower = body.to_ascii_lowercase();
+    let settled = DEBITED_WORD_RE.find_iter(&lower).find(|verb| {
+        verb.start() >= fail_end && has_completed_word(&lower[..verb.end()], &[verb.as_str()])
+    })?;
+    let start = label.start().min(settled.start());
+    let end = label.end().max(settled.end());
+    let amount = AMOUNT_RE
+        .captures_iter(body)
+        .filter(|amount| {
+            let m = amount.get(0).expect("whole match");
+            m.start() >= fail_end && !is_balance_prefixed_amount(body, m.start())
+        })
+        .min_by_key(|amount| {
+            let m = amount.get(0).expect("whole match");
+            start.saturating_sub(m.end()) + m.start().saturating_sub(end)
+        })?;
+    group(&amount, 1)
 }
 
 fn find_emi_bounce_charge_amount(text: &str) -> Option<String> {
@@ -1611,11 +1647,16 @@ fn find_emi_bounce_charge_amount(text: &str) -> Option<String> {
         while failures.peek().is_some_and(|m| m.end() <= clause.start()) {
             failures.next();
         }
+        let body = clause.as_str();
         if failures.peek().is_some_and(|m| m.start() < clause.end()) {
+            if let Some(fail) = failures.peek().copied() {
+                let fail_end = fail.end().saturating_sub(clause.start());
+                if let Some(amount) = settled_fee_in_failed_clause(body, fail_end) {
+                    return Some(amount);
+                }
+            }
             continue;
         }
-
-        let body = clause.as_str();
         let label = CHARGE_WORD_RE.find(body);
         saw_label |= label.is_some();
         let lower = body.to_ascii_lowercase();
@@ -1629,15 +1670,26 @@ fn find_emi_bounce_charge_amount(text: &str) -> Option<String> {
         if let Some(label) = label {
             let start = label.start().min(settled.start());
             let end = label.end().max(settled.end());
-            let amount = AMOUNT_RE.captures_iter(body).min_by_key(|amount| {
-                let m = amount.get(0).expect("whole match");
-                start.saturating_sub(m.end()) + m.start().saturating_sub(end)
-            });
+            let amount = AMOUNT_RE
+                .captures_iter(body)
+                .filter(|amount| {
+                    let m = amount.get(0).expect("whole match");
+                    !is_balance_prefixed_amount(body, m.start())
+                })
+                .min_by_key(|amount| {
+                    let m = amount.get(0).expect("whole match");
+                    start.saturating_sub(m.end()) + m.start().saturating_sub(end)
+                });
             if let Some(amount) = amount {
                 return group(&amount, 1);
             }
         } else if let Some(amount) = AMOUNT_RE
             .captures_iter(body)
+            .filter(|amount| {
+                amount
+                    .get(0)
+                    .is_some_and(|m| !is_balance_prefixed_amount(body, m.start()))
+            })
             .take_while(|amount| amount.get(0).is_some_and(|m| m.end() <= settled.start()))
             .last()
         {

@@ -152,27 +152,44 @@ fn has_hold_state(text: &str) -> bool {
     .any(|marker| text.contains(marker))
 }
 
-fn has_settled_verb(text: &str) -> bool {
-    if ["debited", "spent", "charged"]
-        .iter()
-        .any(|verb| has_unnegated_word(text, verb))
-    {
-        return true;
-    }
-    // A hold may accompany a completed payment, but "will be paid" and
-    // "not yet paid" are not evidence of settlement.
-    let tokens = word_tokens(text);
-    tokens.iter().enumerate().any(|(i, tok)| {
-        *tok == "paid"
-            && !tokens[..i].iter().rev().take(3).any(|prior| {
-                token_is_negation(prior)
-                    || token_is_prospective_marker(prior)
-                    || matches!(
-                        *prior,
-                        "if" | "may" | "might" | "must" | "should" | "could" | "would"
-                    )
-            })
+fn clause_has_prospective_passive(tokens: &[&str]) -> bool {
+    // "will be processed and then paid": the prospective passive opens the
+    // clause far more than three tokens before the settled verb.
+    tokens.windows(2).any(|w| {
+        matches!(
+            (w[0], w[1]),
+            ("will", "be") | ("shall", "be") | ("to", "be")
+        )
     })
+}
+
+fn has_settled_verb(text: &str) -> bool {
+    // Sentence-scoped: a hold may accompany a completed payment, but
+    // "will be paid", "not yet paid", and a prospective passive anywhere
+    // earlier in the same sentence ("will be processed and then paid")
+    // are not evidence of settlement.
+    for (s, e) in sentence_ranges(text) {
+        let tokens = word_tokens(&text[s..e]);
+        for (i, tok) in tokens.iter().enumerate() {
+            let is_paid = *tok == "paid";
+            if !is_paid && !matches!(*tok, "debited" | "spent" | "charged") {
+                continue;
+            }
+            let vetoed = tokens[..i].iter().rev().take(3).any(|prior| {
+                token_is_negation(prior)
+                    || (is_paid
+                        && (token_is_prospective_marker(prior)
+                            || matches!(
+                                *prior,
+                                "if" | "may" | "might" | "must" | "should" | "could" | "would"
+                            )))
+            });
+            if !vetoed && !clause_has_prospective_passive(&tokens[..i]) {
+                return true;
+            }
+        }
+    }
+    false
 }
 
 fn token_is_prospective_marker(tok: &str) -> bool {
