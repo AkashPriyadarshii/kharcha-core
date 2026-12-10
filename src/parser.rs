@@ -1232,8 +1232,15 @@ pub(crate) fn extract_card_bill(text: &str, sender: &str) -> CardBillExtract {
     {
         min_due_paise = None;
     }
-    let account_mask = card_bill_mask(text);
-    let bank_name = group1(&BANK_NAME_RE, text).or_else(|| bank_name_from_sender(sender));
+    let account_mask = scoped_text
+        .as_deref()
+        .and_then(card_bill_mask)
+        .or_else(|| card_bill_mask(&fallback_text));
+    let bank_name = scoped_text
+        .as_deref()
+        .and_then(|t| group1(&BANK_NAME_RE, t))
+        .or_else(|| group1(&BANK_NAME_RE, &fallback_text))
+        .or_else(|| bank_name_from_sender(sender));
     CardBillExtract {
         total_due_paise,
         min_due_paise,

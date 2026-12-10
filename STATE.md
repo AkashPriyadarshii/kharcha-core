@@ -54,7 +54,15 @@ Release workflow change in this checkout: release notes are selected by tag, wit
 
 <!-- /coderabbit-ai-generated:v1 -->
 
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:5077e9b070d140bf1dd4dd81358e928322211720c105bb0049ee973e814af131 -->
+
+Card bill extraction uses the same card scope for the account mask and issuer as for the amount. Fallback skips known non-card bill groups and still recognizes the sender when the bill does not name an issuer.
+
 New in v0.2.0 (landed earlier):
+
+<!-- /coderabbit-ai-generated:v1 -->
 - `src/dlt.rs`: Layer 0 TRAI DLT gate (`-P` promotional dropped; `-T`, `-S`, `-G` allowed) + `is_known_bank_sender`
 - `src/rules.rs`: priority-ordered smart rules engine (`Contains`, `StartsWith`, `Exact`)
 - `src/recurring.rs`: Weekly/Monthly/Yearly subscription cadence detector

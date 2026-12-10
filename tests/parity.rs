@@ -6,6 +6,47 @@ use kharcha_core::{
 };
 
 #[test]
+fn card_bill_identity_uses_card_scope_and_filtered_fallback() {
+    for (sms, mask, bank) in [
+        (
+            "Axis. Card ending 1122. HDFC loan bill amount is Rs 1,450. A/c XX1234. \
+             Your SBI credit card ending 4410 has total due Rs 999.",
+            Some("4410"),
+            Some("SBI"),
+        ),
+        (
+            "HDFC loan bill amount is Rs 1,450. A/c XX1234. \
+             Your credit card total due is Rs 999.",
+            None,
+            Some("ICICI"),
+        ),
+        (
+            "Card ending 1122. HDFC loan bill amount is Rs 1,450. A/c XX1234. \
+             Your SBI credit card total due is Rs 999.",
+            Some("1122"),
+            Some("SBI"),
+        ),
+        (
+            "Axis. HDFC loan bill amount is Rs 1,450. A/c XX1234. \
+             Your credit card ending 4410 has total due Rs 999.",
+            Some("4410"),
+            Some("Axis"),
+        ),
+    ] {
+        let outcome = kharcha_core::parse_outcome(sms, "AD-ICICIB-T", 1_787_616_000_000);
+        let bill = outcome
+            .card_bill
+            .unwrap_or_else(|| panic!("expected card bill: {sms}"));
+        assert_eq!(bill.total_due_paise, Some(99_900), "{sms}");
+        assert_eq!(
+            (bill.account_mask.as_deref(), bill.bank_name.as_deref()),
+            (mask, bank),
+            "{sms}",
+        );
+    }
+}
+
+#[test]
 fn release_notes_select_exact_tag() {
     use std::io::Write;
     use std::process::{Command, Stdio};
