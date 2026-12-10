@@ -6,7 +6,7 @@
 
 <!-- coderabbit-ai-generated:v1 -->
 
-<!-- coderabbit-ai-generated-section:v1:8fcfcd370fd550e4e9f44289dc5abc094cde167e1109720d59818c11f1037682 -->
+<!-- coderabbit-ai-generated-section:v1:70d6f062cbbc239879a4119eb54dcca155ef8ca9b7fc5178350450fb7dae4f64 -->
 
 ## Current status
 
@@ -15,6 +15,7 @@
 - Hold handling recognises completed paid clauses in authorisation alerts. Prospective or negated paid wording still leaves the hold in place.
 
 - Card bill amount labels reject bare numeric dates while still accepting anchored bare amounts.
+- Evidence snippets are suppressed when secret context appears in either the original body or the normalized text.
 
 <!-- /coderabbit-ai-generated:v1 -->
 
@@ -165,6 +166,10 @@ first). v1.x: multi-currency amounts (AED/SGD…), UPI Lite top-up transfer-type
 
 <!-- coderabbit-ai-generated:v1 -->
 
+<!-- coderabbit-ai-generated-section:v1:682b3bad6bfce9f8b7560009a298f46cd3b3544a95e50dba326ef414297e7b98 -->
+
 ## EMI bounce fee parsing
 
-The parser requires the fee label, settled verb, and amount to appear in one clause, in either verb/label order. It ignores the failed EMI clause and retains the fallback for unlabeled completed debits.
+The parser requires the fee label, settled verb, and amount to appear in one clause, in either verb/label order. It ignores the failed EMI clause and retains the fallback for unlabeled completed debits. The fallback requires completed wording that directly links the selected amount to the debit, so wording like “will be debited” does not book a fee.
+
+<!-- /coderabbit-ai-generated:v1 -->

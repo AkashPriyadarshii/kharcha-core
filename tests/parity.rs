@@ -112,6 +112,21 @@ fn gpay_debit() {
 }
 
 #[test]
+fn evidence_snippet_checks_secret_context_before_and_after_normalization() {
+    let sender = "AD-HDFCBK-T";
+    let timestamp = 1_700_000_000_000;
+    for context in ["CV\u{0000}V", "x\u{0000}CVV"] {
+        let body = format!("Paid Rs 200 to Swiggy using UPI. {context}. Ref 123456789012");
+        let payment = kharcha_core::parse(&body, sender, timestamp).expect("legacy booking");
+        let outcome = kharcha_core::parse_outcome(&body, sender, timestamp);
+
+        assert_eq!(outcome.payment, Some(payment));
+        assert_eq!(outcome.evidence_snippet, None, "{context:?}");
+        assert_eq!(outcome.info_reasons, ["secret_context"]);
+    }
+}
+
+#[test]
 fn authorised_payment_with_completed_paid_clause_is_an_expense() {
     for sms in [
         "Rs 500 authorised and paid to Fernkart. Ref 123456789012",
@@ -275,6 +290,14 @@ fn failed_emi_adjacent_fee_label_requires_matching_amounts() {
             "{fee}"
         );
     }
+
+    let debit = "Debit failed for EMI of Rs 21,400. Rs. 900 will be debited, Rs. 590 was charged.";
+    let matching = parsed(&format!("{debit} Bounce charge of Rs. 590.00 applied."));
+    assert_eq!(matching.amount_paise, 59000);
+    assert!(!matching.is_income);
+    assert!(
+        parse_upi_notification(&format!("{debit} Bounce charge of Rs. 900 applied.")).is_none()
+    );
 }
 
 #[test]
@@ -302,6 +325,34 @@ fn failed_emi_requires_a_completed_fee_debit() {
         ));
         assert_eq!(p.amount_paise, 59000);
         assert!(!p.is_income);
+    }
+}
+
+#[test]
+fn failed_emi_fee_fallback_binds_the_completed_debit_to_its_amount() {
+    for debits in [
+        "Rs 900 will be debited and Rs 590 debited",
+        "Rs 900 will be debited, Rs 590 was charged",
+        "Rs 590 debited",
+    ] {
+        let p = parsed(&format!(
+            "Debit failed for EMI of Rs 21,400. {debits}. Bounce charge applied."
+        ));
+        assert_eq!(p.amount_paise, 59000, "{debits}");
+        assert!(!p.is_income, "{debits}");
+    }
+
+    let before = parsed(
+        "Rs 590 debited. Rs 900 shall be debited. EMI of Rs 21,400 couldn't be debited. Fee applicable.",
+    );
+    assert_eq!(before.amount_paise, 59000);
+    assert!(!before.is_income);
+
+    for text in [
+        "Debit failed for EMI of Rs 21,400. Rs 900 is applicable and your account was debited. Bounce charge applied.",
+        "Rs 900 shall be debited. EMI of Rs 21,400 couldn't be debited. Fee applicable.",
+    ] {
+        assert!(parse_upi_notification(text).is_none(), "{text}");
     }
 }
 
