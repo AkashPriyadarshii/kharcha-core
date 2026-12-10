@@ -1,10 +1,118 @@
 //! Parity harness: every case from kharcha `test/upi_parser_test.dart`,
 //! asserted in paise. A port without a row here is not done.
 
-use kharcha_core::{ParsedPayment, encode_inbox_line, parse_upi_notification};
+use kharcha_core::{
+    ParsedPayment, encode_inbox_line, is_non_transaction, parse_outcome, parse_upi_notification,
+};
+
+#[test]
+fn card_bill_identity_uses_card_scope_and_filtered_fallback() {
+    for (sms, mask, bank) in [
+        (
+            "Axis. Card ending 1122. HDFC loan bill amount is Rs 1,450. A/c XX1234. \
+             Your SBI credit card ending 4410 has total due Rs 999.",
+            Some("4410"),
+            Some("SBI"),
+        ),
+        (
+            "HDFC loan bill amount is Rs 1,450. A/c XX1234. \
+             Your credit card total due is Rs 999.",
+            None,
+            Some("ICICI"),
+        ),
+        (
+            "Card ending 1122. HDFC loan bill amount is Rs 1,450. A/c XX1234. \
+             Your SBI credit card total due is Rs 999.",
+            Some("1122"),
+            Some("SBI"),
+        ),
+        (
+            "Axis. HDFC loan bill amount is Rs 1,450. A/c XX1234. \
+             Your credit card ending 4410 has total due Rs 999.",
+            Some("4410"),
+            Some("Axis"),
+        ),
+    ] {
+        let outcome = kharcha_core::parse_outcome(sms, "AD-ICICIB-T", 1_787_616_000_000);
+        let bill = outcome
+            .card_bill
+            .unwrap_or_else(|| panic!("expected card bill: {sms}"));
+        assert_eq!(bill.total_due_paise, Some(99_900), "{sms}");
+        assert_eq!(
+            (bill.account_mask.as_deref(), bill.bank_name.as_deref()),
+            (mask, bank),
+            "{sms}",
+        );
+    }
+}
+
+#[test]
+fn release_notes_select_exact_tag() {
+    use std::io::Write;
+    use std::process::{Command, Stdio};
+
+    // AWK is not a documented Windows prerequisite: skip (pass) where it
+    // is unavailable; run with full assertions wherever it exists.
+    if Command::new("awk")
+        .arg("--version")
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .is_err()
+    {
+        return;
+    }
+
+    let changelog = "## Unreleased\nfuture\n## v0.2.0 — date\nrelease\n## v0.2.0-rc.1 — date\nprerelease\n## v0.1.0 — date\nold\n## v0.2.0 — more\nmore release\n";
+    let select = |tag: &str| {
+        let mut child = Command::new("awk")
+            .args([
+                "-v",
+                &format!("tag={tag}"),
+                "-f",
+                "scripts/release_notes.awk",
+            ])
+            .current_dir(env!("CARGO_MANIFEST_DIR"))
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(changelog.as_bytes())
+            .unwrap();
+        child.wait_with_output().unwrap()
+    };
+
+    let selected = select("v0.2.0");
+    assert!(selected.status.success());
+    assert_eq!(
+        String::from_utf8(selected.stdout).unwrap(),
+        "## v0.2.0 — date\nrelease\n## v0.2.0 — more\nmore release\n"
+    );
+    assert!(!select("v0.2.1").status.success());
+}
 
 fn parsed(text: &str) -> ParsedPayment {
     parse_upi_notification(text).unwrap_or_else(|| panic!("expected payment: {text}"))
+}
+
+#[test]
+fn unbooked_balance_snapshot_requires_an_explicit_currency() {
+    for (sms, kind) in [
+        ("Balance snapshot: 500 INR.", "financial_unparsed"),
+        ("Balance snapshot: Rs. 500.", "financial_unparsed"),
+        ("Balance snapshot: 500.", "non_financial"),
+        ("Balance snapshot: 500 RSVPs.", "non_financial"),
+        ("Snapshot every 2 hours 500 votes.", "non_financial"),
+        ("Balance snapshot: , INR.", "non_financial"),
+    ] {
+        let outcome = kharcha_core::parse_outcome(sms, "", 0);
+        assert_eq!(outcome.kind, kind, "{sms}");
+        assert!(outcome.payment.is_none(), "{sms}");
+    }
 }
 
 #[test]
@@ -13,6 +121,46 @@ fn gpay_debit() {
     assert_eq!(p.amount_paise, 45000);
     assert_eq!(p.merchant, "Swiggy");
     assert_eq!(p.upi_ref.as_deref(), Some("123456789012"));
+}
+
+#[test]
+fn evidence_snippet_checks_secret_context_before_and_after_normalization() {
+    let sender = "AD-HDFCBK-T";
+    let timestamp = 1_700_000_000_000;
+    for context in ["CV\u{0000}V", "x\u{0000}CVV"] {
+        let body = format!("Paid Rs 200 to Swiggy using UPI. {context}. Ref 123456789012");
+        let payment = kharcha_core::parse(&body, sender, timestamp).expect("legacy booking");
+        let outcome = kharcha_core::parse_outcome(&body, sender, timestamp);
+
+        assert_eq!(outcome.payment, Some(payment));
+        assert_eq!(outcome.evidence_snippet, None, "{context:?}");
+        assert_eq!(outcome.info_reasons, ["secret_context"]);
+    }
+}
+
+#[test]
+fn authorised_payment_with_completed_paid_clause_is_an_expense() {
+    for sms in [
+        "Rs 500 authorised and paid to Fernkart. Ref 123456789012",
+        "Paid Rs 500 to Fernkart. Card payment authorized. Ref 123456789012",
+    ] {
+        let p = parsed(sms);
+        assert_eq!(p.amount_paise, 50000);
+        assert!(!p.is_income);
+    }
+}
+
+#[test]
+fn authorised_payment_with_incomplete_paid_clause_is_rejected() {
+    for sms in [
+        "Rs 500 authorised but not yet paid to Fernkart. Ref 123456789012",
+        "Rs 500 authorised but hasn’t been paid to Fernkart. Ref 123456789012",
+        "Rs 500 authorized and will be paid to Fernkart. Ref 123456789012",
+        "Rs 500 authorised and is being paid to Fernkart. Ref 123456789012",
+        "Rs 500 authorised. Payment pending; to be paid to Fernkart. Ref 123456789012",
+    ] {
+        assert!(parse_upi_notification(sms).is_none(), "{sms}");
+    }
 }
 
 #[test]
@@ -29,6 +177,19 @@ fn money_received_is_income() {
     assert_eq!(p.amount_paise, 500000);
     assert!(p.is_income);
     assert_eq!(p.upi_ref.as_deref(), Some("123456789012"));
+}
+
+#[test]
+fn incoming_credit_with_beneficiary_details_is_income() {
+    for text in [
+        "INR 5,000 credited to A/c XX1234 via IMPS. Beneficiary account: XX1234.",
+        "INR 5,000 credited to A/c XX1234 via IMPS. Beneficiary name: Meena Kapoor.",
+        "INR 5,000 credited to A/c XX1234 via IMPS from beneficiary account XX5678.",
+    ] {
+        let p = parsed(text);
+        assert_eq!(p.amount_paise, 500000, "{text}");
+        assert!(p.is_income, "{text}");
+    }
 }
 
 #[test]
@@ -53,6 +214,169 @@ fn bank_debit_message() {
     assert_eq!(p.amount_paise, 250000);
     assert!(!p.is_income);
     assert_eq!(p.merchant, "Amazon");
+}
+
+#[test]
+fn own_transfer_note_requires_explicit_account_roles() {
+    for (message, expected_note) in [
+        (
+            "Rs 7,500 transferred from your savings A/c XX1111 to your current A/c XX2222.",
+            Some("from 1111 to 2222"),
+        ),
+        (
+            "Rs 7,500 credited TO A/c XX2222 and debited FROM A/c XX1111. Own account transfer.",
+            Some("from 1111 to 2222"),
+        ),
+        (
+            "A/c XX2222: Rs 7,500 transferred from A/c XX1111 to A/c XX2222. Self transfer.",
+            Some("from 1111 to 2222"),
+        ),
+        (
+            "Rs 7,500 transferred between A/c XX1111 and A/c XX2222. Self transfer.",
+            None,
+        ),
+        (
+            "Rs 7,500 transferred from A/c XX1111; A/c XX2222 listed for reference. Self transfer.",
+            None,
+        ),
+        (
+            "Rs 7,500 transferred from A/c XX1111 or A/c XX3333 to A/c XX2222. Self transfer.",
+            None,
+        ),
+        (
+            "Rs 7,500 transferred from A/c XX1111 to A/c XX2222 or from A/c XX2222 to A/c XX1111. Self transfer.",
+            None,
+        ),
+    ] {
+        let p = parsed(message);
+        assert_eq!(p.payment_method.as_deref(), Some("TRANSFER"), "{message}");
+        assert!(!p.is_income, "{message}");
+        assert_eq!(p.note.as_deref(), expected_note, "{message}");
+    }
+}
+
+#[test]
+fn failed_emi_books_the_settled_fee_in_either_word_order() {
+    for text in [
+        "Debit failed for EMI of Rs 21,400. Rs. 590.50 was debited as a fee. Available balance Rs 4,000.",
+        "Charged Rs 590.50 as a fee; EMI of Rs 21,400 was not debited.",
+        "EMI of Rs 21,400 returned unpaid. Return charge of Rs 590.50 debited.",
+    ] {
+        let p = parsed(text);
+        assert_eq!(p.amount_paise, 59050, "{text}");
+        assert!(!p.is_income, "{text}");
+    }
+}
+
+#[test]
+fn failed_emi_does_not_mix_fee_details_across_clauses() {
+    for text in [
+        "Debit failed for EMI of Rs 21,400. Fee of Rs 590 is applicable. Account was debited.",
+        "Debit failed for EMI of Rs 21,400. Bounce fee debited. Available balance Rs 4,000.",
+        "Debit failed for EMI of Rs 21,400; fee of Rs 590 was not charged.",
+        "Could not be\ndebited for EMI of Rs 21,400 due to an overdue fee.",
+    ] {
+        assert!(parse_upi_notification(text).is_none(), "{text}");
+    }
+}
+
+#[test]
+fn failed_emi_adjacent_fee_label_requires_matching_amounts() {
+    let debit = "Debit failed for EMI of Rs 21,400. Rs 590 debited.";
+    for fee in [
+        "Bounce charge applied",
+        "Bounce charge of Rs. 590.00 applied",
+    ] {
+        let p = parsed(&format!("{debit} {fee}. Ref 123456789012"));
+        assert_eq!(p.amount_paise, 59000, "{fee}");
+        assert!(!p.is_income, "{fee}");
+    }
+
+    for fee in [
+        "Bounce charge of Rs 900 applied",
+        "Bounce charge applied: Rs. 900",
+        "Bounce charge of Rs 590 applied, total fee Rs 900",
+    ] {
+        assert!(
+            parse_upi_notification(&format!("{debit} {fee}. Ref 123456789012")).is_none(),
+            "{fee}"
+        );
+    }
+
+    let debit = "Debit failed for EMI of Rs 21,400. Rs. 900 will be debited, Rs. 590 was charged.";
+    let matching = parsed(&format!("{debit} Bounce charge of Rs. 590.00 applied."));
+    assert_eq!(matching.amount_paise, 59000);
+    assert!(!matching.is_income);
+    assert!(
+        parse_upi_notification(&format!("{debit} Bounce charge of Rs. 900 applied.")).is_none()
+    );
+}
+
+#[test]
+fn failed_emi_requires_a_completed_fee_debit() {
+    for text in [
+        "Debit failed for EMI of Rs 21,400. Fee of Rs 590 will be debited. Ref 123456789012",
+        "Failed to debit EMI of Rs 21,400. Fee of Rs 590 will be charged. Ref 123456789012",
+        "Debit failed for EMI of Rs 21,400. Fee of Rs 590 is applicable. Rs 100 debited at Amazon. Ref 123456789012",
+    ] {
+        assert!(
+            parse_upi_notification(text).is_none(),
+            "must not book: {text}"
+        );
+    }
+
+    let settled = parsed(
+        "Debit failed for EMI of Rs 21,400. Fee of Rs 900 will be debited. Rs 590 was charged as a fee.",
+    );
+    assert_eq!(settled.amount_paise, 59000);
+    assert!(!settled.is_income);
+
+    for fee in ["Fee of Rs 590 debited", "Fee of Rs. 590.00 charged"] {
+        let p = parsed(&format!(
+            "Debit failed for EMI of Rs 21,400. {fee}. Ref 123456789012"
+        ));
+        assert_eq!(p.amount_paise, 59000);
+        assert!(!p.is_income);
+    }
+}
+
+#[test]
+fn failed_emi_fee_fallback_binds_the_completed_debit_to_its_amount() {
+    for debits in [
+        "Rs 900 will be debited and Rs 590 debited",
+        "Rs 900 will be debited, Rs 590 was charged",
+        "Rs 590 debited",
+    ] {
+        let p = parsed(&format!(
+            "Debit failed for EMI of Rs 21,400. {debits}. Bounce charge applied."
+        ));
+        assert_eq!(p.amount_paise, 59000, "{debits}");
+        assert!(!p.is_income, "{debits}");
+    }
+
+    let before = parsed(
+        "Rs 590 debited. Rs 900 shall be debited. EMI of Rs 21,400 couldn't be debited. Fee applicable.",
+    );
+    assert_eq!(before.amount_paise, 59000);
+    assert!(!before.is_income);
+
+    for text in [
+        "Debit failed for EMI of Rs 21,400. Rs 900 is applicable and your account was debited. Bounce charge applied.",
+        "Rs 900 shall be debited. EMI of Rs 21,400 couldn't be debited. Fee applicable.",
+    ] {
+        assert!(parse_upi_notification(text).is_none(), "{text}");
+    }
+}
+
+#[test]
+fn bill_header_only_allows_settled_charge() {
+    let future = "Amount payable Rs 14,200. Rs 1,200 will be charged at Chai Point.";
+    assert!(is_non_transaction(future));
+    assert!(parse_upi_notification(future).is_none());
+
+    let settled = parsed("Amount payable Rs 14,200. Rs 1,200 was charged at Chai Point.");
+    assert_eq!(settled.amount_paise, 120000);
+    assert!(!settled.is_income);
 }
 
 #[test]
@@ -144,6 +468,70 @@ fn sbi_transfer() {
 }
 
 #[test]
+fn own_account_transfers_are_expense_side() {
+    // Explicit self transfer, even when the message also says UPI.
+    let self_transfer = parsed(
+        "Rs 7,500 transferred from A/c XX1111 to A/c XX2222 via UPI. Self transfer. Ref 667788990011",
+    );
+    assert_eq!(self_transfer.amount_paise, 750_000);
+    assert!(!self_transfer.is_income);
+    assert_eq!(self_transfer.payment_method.as_deref(), Some("TRANSFER"));
+    assert_eq!(self_transfer.note.as_deref(), Some("from 1111 to 2222"));
+
+    // The credit wording would normally make this income.
+    let own_account = parsed(
+        "INR 7,500 debited from A/c XX1111 and credited to A/c XX2222 towards own account transfer. Ref 667788990012",
+    );
+    assert_eq!(own_account.amount_paise, 750_000);
+    assert!(!own_account.is_income);
+    assert_eq!(own_account.payment_method.as_deref(), Some("TRANSFER"));
+    assert_eq!(own_account.note.as_deref(), Some("from 1111 to 2222"));
+
+    // Account types and from/to wording also identify a transfer.
+    let savings_to_current = parsed(
+        "Rs 2,000 transferred from your savings A/c XX3333 to your current A/c XX4444. Ref 667788990015",
+    );
+    assert_eq!(savings_to_current.amount_paise, 200_000);
+    assert!(!savings_to_current.is_income);
+    assert_eq!(
+        savings_to_current.payment_method.as_deref(),
+        Some("TRANSFER")
+    );
+    assert_eq!(
+        savings_to_current.note.as_deref(),
+        Some("from 3333 to 4444")
+    );
+}
+
+#[test]
+fn own_transfer_requires_distinct_masks_and_own_wording() {
+    // One mask, or the same mask twice, leaves a credit as income.
+    let one_mask =
+        parsed("Rs 1,500 credited to A/c XX1111 towards own account transfer. Ref 667788990016");
+    assert_eq!(one_mask.amount_paise, 150_000);
+    assert!(one_mask.is_income);
+    assert_eq!(one_mask.payment_method, None);
+    assert_eq!(one_mask.note, None);
+
+    let repeated_mask = parsed(
+        "Rs 1,500 debited from A/c XX1111 and credited to A/c XX1111 towards own account transfer. Ref 667788990014",
+    );
+    assert_eq!(repeated_mask.amount_paise, 150_000);
+    assert!(repeated_mask.is_income);
+    assert_eq!(repeated_mask.payment_method, None);
+    assert_eq!(repeated_mask.note, None);
+
+    // Two distinct masks alone do not make a payment to a person a transfer.
+    let person = parsed(
+        "Rs 4,000 transferred from your A/c XX1111 to your friend's A/c XX2222. Ref 667788990013",
+    );
+    assert_eq!(person.amount_paise, 400_000);
+    assert!(!person.is_income);
+    assert_eq!(person.payment_method, None);
+    assert_eq!(person.note, None);
+}
+
+#[test]
 fn axis_card_spend() {
     let p = parsed(
         "Axis Bank: INR 750.00 spent on your Credit Card XX9900 at PVR CINEMAS on 23-Aug-26",
@@ -172,6 +560,45 @@ fn refund_is_income() {
 }
 
 #[test]
+fn card_bill_extracts_anchored_total_without_booking_payment() {
+    let body = "Your Meridian Card ending 4410 bill amount is Rs 8,750. Minimum due is Rs 950. Due date: 20-Nov-26.";
+    let outcome = parse_outcome(body, "AD-MERIDNB-T", 1_700_000_000_000);
+
+    assert_eq!(outcome.kind, "card_bill");
+    assert_eq!(outcome.card_bill.unwrap().total_due_paise, Some(875_000));
+    assert!(outcome.payment.is_none());
+    assert!(parse_upi_notification(body).is_none());
+}
+
+#[test]
+fn card_bill_due_date_respects_clause_separators() {
+    for (tail, expected) in [
+        ("August 25, 2026, pay online.", Some(1_787_616_000_000)),
+        ("Aug 25th, 26; pay online.", Some(1_787_616_000_000)),
+        ("pending, Aug 25, 2026.", None),
+        ("Ref 1, 26 Aug 2026.", None),
+        ("x-Aug 25, 26 1/2/26.", None),
+        ("Aug 32, 26, 1/9/26.", None),
+        ("pending; Aug 25, 2026.", None),
+        ("pending. Aug 25, 2026.", None),
+    ] {
+        let body = format!("Your credit card total due Rs 1,000. Due date: {tail}");
+        let outcome = kharcha_core::parse_outcome(&body, "AD-MERIDNB-T", 1_700_000_000_000);
+        assert_eq!(outcome.card_bill.unwrap().due_ms, expected, "{body}");
+    }
+}
+
+#[test]
+fn statement_date_in_next_sentence_preserves_card_due_date() {
+    let body =
+        "Your credit card total due Rs 500. Due on 25-Aug-2026. Statement date: 01-Aug-2026.";
+    let outcome = kharcha_core::parse_outcome(body, "AD-MERIDNB-T", 1_700_000_000_000);
+    assert_eq!(outcome.kind, "card_bill");
+    assert!(outcome.payment.is_none());
+    assert_eq!(outcome.card_bill.unwrap().due_ms, Some(1_787_616_000_000));
+}
+
+#[test]
 fn spam_rejections() {
     for s in [
         "Ur recharge is ending or will end plz recharge with 196rs",
@@ -180,6 +607,7 @@ fn spam_rejections() {
         "Your Vi pack validity ending today. Plz recharge with 299 immediately.",
         "Reminder: Electricity bill of Rs 1,450 is due on 30-Aug. Pay now to avoid disconnection.",
         "Your Credit Card bill of INR 12,500.00 is generated. Due date: 15-SEP-26.",
+        "Your credit card payment due 25-Aug-2026 Rs 1,000.",
         "Payment reminder: Rs 599 is due for your broadband account.",
         "OTP for transaction of INR 450.00 at Zomato is 928301. Do not share OTP with anyone.",
         "Your verification code for payment of Rs 1,000 is 445566.",
@@ -278,6 +706,18 @@ fn balance_prefix_does_not_corrupt_amount() {
     assert_eq!(p.amount_paise, 15000);
     assert_eq!(p.merchant, "Swiggy");
     assert!(!p.is_income);
+}
+
+#[test]
+fn contextual_amount_skips_bill_header() {
+    let bill = "A/c XX7788. Bill amount of Rs 9,999 due on 25th. Card spent at Swiggy.";
+    assert!(parse_upi_notification(bill).is_none());
+
+    let p = parsed(
+        "A/c XX7788. Bill amount of Rs 9,999 due on 25th. Your card debited by 500.00 at Swiggy.",
+    );
+    assert_eq!(p.amount_paise, 50_000);
+    assert!(p.needs_review);
 }
 
 #[test]
@@ -625,6 +1065,17 @@ fn modern_indian_banks_benchmark_corpus() {
 }
 
 #[test]
+fn first_debit_notice_is_upcoming_without_payment() {
+    let outcome = parse_outcome(
+        "Auto-debit instruction registered for Rs 699 towards FitPro Gym. First debit on 03-Jan-27 from card ending 2211. No payment has been taken yet.",
+        "VM-HDFCBK",
+        0,
+    );
+    assert!(outcome.payment.is_none());
+    assert_eq!(outcome.kind, "upcoming");
+}
+
+#[test]
 fn mandate_autopay_debit_is_real_payment() {
     let p =
         parsed("Rs 1,999 debited for mandate towards Netflix via autopay. UPI Ref 123456789012");
@@ -824,4 +1275,44 @@ fn international_nipl_upi() {
     assert_eq!(p.account_mask.as_deref(), Some("4412"));
     assert_eq!(p.upi_ref.as_deref(), Some("429312345678"));
     assert_eq!(p.payment_method.as_deref(), Some("INTERNATIONAL_UPI"));
+}
+
+#[test]
+fn transfer_requires_destination_ownership() {
+    for destination in ["your friend's current A/c", "your friend’s current A/c"] {
+        let p = parsed(&format!(
+            "Rs 4,000 transferred from your savings A/c XX1111 to {destination} XX2222. Ref 667788990013"
+        ));
+        assert_eq!(p.amount_paise, 400_000);
+        assert!(!p.is_income);
+        assert_ne!(p.payment_method.as_deref(), Some("TRANSFER"));
+    }
+
+    let p = parsed(
+        "Rs 4,000 transferred from your savings A/c XX1111 to your current A/c XX2222. Ref 667788990013",
+    );
+    assert!(!p.is_income);
+    assert_eq!(p.payment_method.as_deref(), Some("TRANSFER"));
+    assert_eq!(p.note.as_deref(), Some("from 1111 to 2222"));
+}
+
+#[test]
+fn card_bill_dates_do_not_fill_anchored_amounts() {
+    for (token, expected) in [
+        ("25/08/2026", None),
+        ("25-08-26", None),
+        ("25 Aug 2026", None),
+        ("4500", Some(450_000)),
+        ("4500/-", Some(450_000)),
+    ] {
+        let body = format!(
+            "Your credit card total due: {token}. Minimum due: {token}. Due date: 25/08/2026."
+        );
+        let outcome = kharcha_core::parse_outcome(&body, "AD-MERIDNB-T", 1_700_000_000_000);
+        assert_eq!(outcome.kind, "card_bill", "{body}");
+        let bill = outcome.card_bill.expect("card bill");
+        assert_eq!(bill.total_due_paise, expected, "{token}");
+        assert_eq!(bill.min_due_paise, expected, "{token}");
+        assert_eq!(bill.due_ms, Some(1_787_616_000_000), "{token}");
+    }
 }

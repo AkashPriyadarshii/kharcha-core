@@ -3,22 +3,21 @@
 //! return None before parsing.
 //!
 //! Pattern notes (parity with Dart `RegExp`, `caseSensitive: false`, non-unicode):
-//! - `fancy-regex 0.14` rejects `(?-u)` (`NonUnicodeUnsupported`), so ASCII
-//!   parity is mechanical: every `\d`→`[0-9]`, every `\s`→`[ \t\n\x0B\f\r]`
+//! - ASCII parity is mechanical: every `\d`→`[0-9]`, every `\s`→`[ \t\n\x0B\f\r]`
 //!   (Dart's ASCII whitespace set). `\b` stays Unicode-aware — the only
 //!   divergence, and only when non-ASCII word chars touch ASCII keywords;
 //!   the parity corpus is real-world SMS (ASCII) and proves the behavior.
 //! - Otherwise patterns are verbatim from the Dart source so the two files
-//!   stay diffable.
+//!   stay diffable, except for the beneficiary delivery report rule below.
 
 use std::sync::LazyLock;
 
-use fancy_regex::Regex;
+use regex::Regex;
 
 /// Case-insensitive prefix; single place to change.
 pub(crate) const ASCII_CI: &str = "(?i:";
 
-fn compiled() -> &'static Regex {
+fn non_bill_pattern() -> &'static Regex {
     static RE: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(concat!(
             "(?i:",
@@ -35,11 +34,6 @@ fn compiled() -> &'static Regex {
             r#"on (?:your )?(?:jio|airtel|vi|vodafone|idea|bsnl) (?:number|mobile)|"#,
             r#"(?:jio|airtel|vi|bsnl) prepaid|"#,
             r#"benefits:[ \t\n\x0B\f\r]*[0-9]|"#,
-            // 2. Bill due / Payment due reminders / Statements
-            r#"is due|due date|due on|bill generated|bill due|overdue|payment reminder|reminder:|total due|min due|minimum due|"#,
-            r#"bill of (?:rs|inr|₹)|bill amount of|pay before|pay your bill|outstanding bill|"#,
-            r#"outstanding amount|payable amount|amount payable|minimum amount due|total amount due|"#,
-            r#"statement for|statement generated|statement is generated|e-statement|"#,
             // 3. OTP & Security verification codes
             r#"otp[0-9]*\b|motp\b|totp\b|one[- \t\n\x0B\f\r]+time[- \t\n\x0B\f\r]+(?:password|passcode)|passcode|verification code|verification pin|security code|secret code|secret pin|2fa code|confirmation code|transaction password|do not share|never share|"#,
             r#"is your code|your code is|auth code|use code [0-9]|pin for txn|"#,
@@ -47,7 +41,7 @@ fn compiled() -> &'static Regex {
             r#"pre-approved|pre approved|loan offer|apply for loan|instant loan|personal loan of|personal loan|"#,
             r#"eligible for .*?(?:loan|credit)|loan sanctioned|approved loan|get a loan|quick cash|instant cash|"#,
             r#"zero paperwork|instant disbursal|"#,
-            r#"convert (?:your )?(?:recent )?spend|convert to emi|into (?:easy )?emis|into [0-9]+ (?:easy )?emis|"#,
+            r#"convert (?:your )?(?:recent )?(?:spend|purchase|bill)|convert to emi|into (?:easy )?emis?|into [0-9]+ (?:easy )?emis|"#,
             r#"credit limit of|limit (?:has been )?increased|limit enhancement|credit limit upgrade|increased to (?:rs|inr|₹)|"#,
             r#"win up to|stand a chance to win|congratulations you won|congratulations!|congratulations\b|"#,
             r#"claim (?:your )?(?:reward|cashback|bonus|gift|prize)|claim now|"#,
@@ -56,6 +50,11 @@ fn compiled() -> &'static Regex {
             r#"cashback waiting for you|cashback offer|special offer|"#,
             r#"refer and earn|refer & earn|invite and earn|invite & earn|refer a friend|"#,
             r#"voucher of (?:rs|inr|₹)|"#,
+            r#"voucher (?:has been |have been |is )?(?:delivered|issued)|reward voucher (?:delivered|issued)|"#,
+            // ASBA/IPO: funds earmarked/blocked, not debited (Slice E).
+            r#"asba|blocked towards|funds? (?:is |are )?blocked|ipo application|"#,
+            // Balance-only enquiries: no transaction verb, never a booking.
+            r#"balance enquiry|balance inquiry|"#,
             // Premortem: "received Rs 100 cashback voucher" promos carry receive
             // verbs but move no money. Plain "voucher" is NOT enough to void a
             // message (audit #6): "Paid ₹200 to Swiggy using voucher" and "INR
@@ -76,6 +75,11 @@ fn compiled() -> &'static Regex {
             r#"pre-debit|pre debit|predebit|pre-transaction notification|"#,
             r#"\bpending\b|\binitiated\b|in progress|processing payment|\bprocessing\b|scheduled for|scheduled on|scheduled to be (?:debited|deducted|charged)|due to be (?:debited|deducted|charged)|"#,
             r#"will be debited|will be deducted|will be charged|will be credited|"#,
+            // Beneficiary delivery reports + future mandate instructions (Slice E):
+            // the send-side credit is already booked; a registered mandate /
+            // first future debit has moved no money yet.
+            r#"credited to (?:the )?beneficiary|"#,
+            r#"auto-debit instruction|instruction registered|first debit on|e-mandate (?:set|registered|created)|mandate (?:set up|registered)|"#,
             // 6. Failed, Declined, Blocked & Attempted transactions
             r#"attempted (?:txn|transaction)|blocked by bank|was blocked|blocked due to|"#,
             r#"failed|declined|unsuccessful|cancelled|canceled|could not be processed|timed out|aborted|rejected|"#,
@@ -90,8 +94,647 @@ fn compiled() -> &'static Regex {
     &RE
 }
 
-/// True if `text` is a non-transaction message. Engine errors fail open
-/// (false = keep parsing); static patterns are covered by tests below.
+fn bill_reminder_pattern() -> &'static Regex {
+    static RE: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(concat!(
+            r"(?i:\b(?:",
+            r"is due|due date|due on|bill generated|bill due|overdue|payment reminder|reminder:|total due|min due|minimum due|",
+            r"bill of (?:rs|inr|₹)|bill amount of|pay before|pay your bill|outstanding bill|",
+            r"outstanding amount|payable amount|amount payable|minimum amount due|total amount due|",
+            r"bill amount is|minimum payable|min payable|pay at least|payment of at least|",
+            r"statement for|statement generated|statement is generated|e-statement",
+            r")\b)",
+        ))
+        .expect("static bill reminder pattern")
+    });
+    &RE
+}
+
+fn word_tokens(text: &str) -> Vec<&str> {
+    // Keep straight and curly (U+2019) apostrophes inside tokens so
+    // "couldn't"/"couldn’t" stay one token for negation checks.
+    text.split(|c: char| !c.is_ascii_alphanumeric() && c != '\'' && c != '’')
+        .filter(|t| !t.is_empty())
+        .collect()
+}
+
+fn token_is_negation(tok: &str) -> bool {
+    tok == "not" || tok == "no" || tok == "without" || tok.ends_with("n't") || tok.ends_with("n’t")
+}
+
+fn has_unnegated_word(text: &str, word: &str) -> bool {
+    let tokens = word_tokens(text);
+    tokens.iter().enumerate().any(|(i, tok)| {
+        *tok == word
+            && !tokens[..i]
+                .iter()
+                .rev()
+                .take(3)
+                .any(|prior| token_is_negation(prior))
+    })
+}
+
+fn has_hold_state(text: &str) -> bool {
+    [
+        "authorised",
+        "authorized",
+        "pre-auth",
+        "preauth",
+        "pre-authorised",
+        "pre-authorized",
+        "pre auth",
+        "pre authorised",
+        "pre authorized",
+        "on hold",
+        "awaiting",
+    ]
+    .iter()
+    .any(|marker| text.contains(marker))
+}
+
+fn clause_has_prospective_passive(tokens: &[&str]) -> bool {
+    // "will be processed and then paid": the prospective passive opens the
+    // clause far more than three tokens before the settled verb.
+    tokens.windows(2).any(|w| {
+        matches!(
+            (w[0], w[1]),
+            ("will", "be") | ("shall", "be") | ("to", "be")
+        )
+    })
+}
+
+fn has_settled_verb(text: &str) -> bool {
+    // Sentence-scoped: a hold may accompany a completed payment, but
+    // "will be paid", "not yet paid", and a prospective passive anywhere
+    // earlier in the same sentence ("will be processed and then paid")
+    // are not evidence of settlement.
+    for (s, e) in sentence_ranges(text) {
+        let tokens = word_tokens(&text[s..e]);
+        for (i, tok) in tokens.iter().enumerate() {
+            let is_paid = *tok == "paid";
+            if !is_paid && !matches!(*tok, "debited" | "spent" | "charged") {
+                continue;
+            }
+            let vetoed = tokens[..i].iter().rev().take(3).any(|prior| {
+                token_is_negation(prior)
+                    || (is_paid
+                        && (token_is_prospective_marker(prior)
+                            || matches!(
+                                *prior,
+                                "if" | "may" | "might" | "must" | "should" | "could" | "would"
+                            )))
+            });
+            if !vetoed && !clause_has_prospective_passive(&tokens[..i]) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+fn token_is_prospective_marker(tok: &str) -> bool {
+    // "Shall/will/expected be credited (or paid)" describes future money movement.
+    matches!(tok, "be" | "being" | "shall" | "will" | "expected")
+}
+
+fn has_completed_refund_credit(text: &str) -> bool {
+    let tokens = word_tokens(text);
+    ["credited", "deposited", "received", "refunded"]
+        .iter()
+        .any(|verb| {
+            tokens.iter().enumerate().any(|(i, tok)| {
+                *tok == *verb
+                    && !tokens[..i]
+                        .iter()
+                        .rev()
+                        .take(3)
+                        .any(|prior| token_is_negation(prior) || token_is_prospective_marker(prior))
+            })
+        })
+}
+
+pub(crate) fn has_completed_word(text: &str, verbs: &[&str]) -> bool {
+    let tokens = word_tokens(text);
+    tokens.iter().enumerate().any(|(i, tok)| {
+        verbs.contains(tok)
+            && !tokens[..i]
+                .iter()
+                .rev()
+                .take(3)
+                .any(|prior| token_is_negation(prior) || token_is_prospective_marker(prior))
+    })
+}
+
+fn has_completed_fee_debit(text: &str) -> bool {
+    // Keep currency abbreviations and punctuation within amounts intact.
+    static CLAUSE: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?:\b(?:rs|inr)\.|[0-9]+(?:[.,][0-9]+)+|[^.!?,;\r\n])+")
+            .expect("static fee clause pattern")
+    });
+    let clauses: Vec<&str> = CLAUSE.find_iter(text).map(|m| m.as_str()).collect();
+    let has_fee_label = |tokens: &[&str]| {
+        tokens.iter().any(|t| {
+            matches!(
+                *t,
+                "charge" | "charges" | "penalty" | "penalties" | "penal" | "fee" | "fees"
+            )
+        })
+    };
+    let has_currency = |clause: &str, tokens: &[&str]| {
+        tokens.contains(&"rs") || tokens.contains(&"inr") || clause.contains('₹')
+    };
+    let same_clause = clauses.iter().any(|clause| {
+        let tokens = word_tokens(clause);
+        has_currency(clause, &tokens)
+            && has_fee_label(&tokens)
+            && has_completed_word(clause, &["debited", "charged"])
+    });
+    // Adjacent-clause settled fee (GAP2): amount + completed debit in one
+    // clause, charge label + settled verb (`applied`/`debited`/`charged`)
+    // in the immediately following clause. A merely `applicable` label
+    // clause has no settled verb and still fails, preserving the CR
+    // same-clause rejections for cross-clause fee mixing.
+    let adjacent_clause = clauses.windows(2).any(|pair| {
+        let first_tokens = word_tokens(pair[0]);
+        let second_tokens = word_tokens(pair[1]);
+        has_currency(pair[0], &first_tokens)
+            && has_completed_word(pair[0], &["debited", "charged"])
+            && has_fee_label(&second_tokens)
+            && has_completed_word(pair[1], &["applied", "debited", "charged"])
+    });
+    same_clause || adjacent_clause
+}
+
+fn has_strong_bill_reminder(text: &str) -> bool {
+    [
+        "is due",
+        "due date",
+        "due on",
+        "pay before",
+        "pay your bill",
+        "overdue",
+        "payment reminder",
+        "minimum due",
+        "min due",
+        "pay at least",
+        "payment of at least",
+        "bill generated",
+        "statement for",
+        "statement generated",
+        "e-statement",
+        "convert to emi",
+        "into emi",
+    ]
+    .iter()
+    .any(|m| text.contains(m))
+}
+
+/// Sentence ranges (start,end) split on `.` `;` `!` `?` newline. A `.`
+/// between digits (decimal) or after an amount abbreviation (`Rs.450`,
+/// `Rs. 450`) is not a boundary.
+pub(crate) fn sentence_ranges(text: &str) -> Vec<(usize, usize)> {
+    fn is_boundary(text: &str, idx: usize, c: char) -> bool {
+        match c {
+            ';' | '!' | '?' | '\n' => true,
+            '.' => {
+                let prev = text[..idx].chars().next_back();
+                let next = text[idx + 1..].chars().next();
+                if prev.is_some_and(|p| p.is_ascii_digit())
+                    && next.is_some_and(|n| n.is_ascii_digit())
+                {
+                    return false;
+                }
+                if prev.is_some_and(|p| p.is_alphabetic())
+                    && next.is_some_and(|n| n.is_ascii_digit())
+                {
+                    return false;
+                }
+                let word: String = text[..idx]
+                    .chars()
+                    .rev()
+                    .take_while(|ch| ch.is_ascii_alphabetic())
+                    .collect::<String>()
+                    .chars()
+                    .rev()
+                    .collect::<String>()
+                    .to_lowercase();
+                if matches!(word.as_str(), "rs" | "inr" | "no" | "mr" | "dr")
+                    && let Some(f) = text[idx + 1..].chars().find(|ch| !ch.is_whitespace())
+                    && (f.is_ascii_digit() || f == '₹')
+                {
+                    return false;
+                }
+                true
+            }
+            _ => false,
+        }
+    }
+    let mut ranges = Vec::new();
+    let mut start = 0usize;
+    for (idx, c) in text.char_indices() {
+        if is_boundary(text, idx, c) {
+            let end = idx + c.len_utf8();
+            ranges.push((start, end));
+            start = end;
+        }
+    }
+    if start < text.len() {
+        ranges.push((start, text.len()));
+    }
+    ranges
+}
+
+/// Strong promotional-content markers for bill-shaped texts (defect: offer
+/// bodies carrying bill labels must never extract as card bills):
+/// claim/congratulations/limited-period openers, apply-now CTAs (incl.
+/// glued/hyphenated forms), pre-approved, limit-increased, any offer
+/// wording. Applied SENTENCE-scoped by `strip_strong_promo_sentences`: a
+/// promo sentence is excluded from extraction while genuine anchored bill
+/// sentences elsewhere in the same SMS still extract. A bare
+/// earn-cashback mention is deliberately NOT strong: it is excluded
+/// per-sentence during extraction (parser clause veto), so a genuine
+/// anchored bill sentence later in the same SMS still extracts as
+/// `card_bill`. The full compiled set above cannot be reused here because
+/// it also matches every genuine bill label.
+pub(crate) fn is_strong_promotional_content(text: &str) -> bool {
+    let lc = text.to_lowercase();
+    if lc.contains("pre-approved")
+        || lc.contains("pre approved")
+        || lc.contains("limit increased")
+        || lc.contains("limit has been increased")
+        || (lc.contains("limit") && lc.contains("increased"))
+    {
+        return true;
+    }
+    let tokens = word_tokens(&lc);
+    if tokens
+        .iter()
+        .any(|t| matches!(*t, "applynow" | "preapproved"))
+    {
+        return true;
+    }
+    if tokens.windows(2).any(|w| w[0] == "apply" && w[1] == "now") {
+        return true;
+    }
+    if tokens.contains(&"congratulations") {
+        return true;
+    }
+    if tokens.windows(2).any(|w| {
+        (w[0] == "you" || w[0] == "you've" || w[0] == "you’ve" || w[0] == "have") && w[1] == "won"
+    }) {
+        return true;
+    }
+    if tokens.windows(3).any(|w| {
+        w[0] == "claim"
+            && w[1] == "your"
+            && matches!(
+                w[2],
+                "reward" | "rewards" | "cashback" | "bonus" | "gift" | "prize"
+            )
+    }) {
+        return true;
+    }
+    if tokens
+        .windows(2)
+        .any(|w| w[0] == "claim" && matches!(w[1], "reward" | "rewards"))
+    {
+        return true;
+    }
+    if tokens.windows(3).any(|w| {
+        w[0] == "limited"
+            && w[1] == "period"
+            && matches!(w[2], "offer" | "offers" | "deal" | "deals")
+    }) {
+        return true;
+    }
+    tokens.iter().any(|t| matches!(*t, "offer" | "offers"))
+}
+
+/// Removes strong-promo sentences (see above) from `text`, keeping genuine
+/// sentences verbatim. Returns the cleaned text and whether any sentence
+/// was stripped. The outcome layer gates/extracts on the cleaned text, so
+/// figures inside promo sentences never anchor a bill while genuine
+/// anchored bill sentences in the same SMS still do.
+pub(crate) fn strip_strong_promo_sentences(text: &str) -> (String, bool) {
+    let mut kept = String::with_capacity(text.len());
+    let mut stripped = false;
+    for (s, e) in sentence_ranges(text) {
+        let sentence = &text[s..e];
+        if is_strong_promotional_content(sentence) {
+            stripped = true;
+            continue;
+        }
+        kept.push_str(sentence);
+        kept.push(' ');
+    }
+    (kept, stripped)
+}
+
+pub(crate) fn is_bill_notice_only(text: &str) -> bool {
+    // Amount labels that can identify a notice without a separate due-date
+    // or statement header. Match the extractor's ASCII whitespace.
+    static EXTRA_AMOUNT_LABELS: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(concat!(
+            r"\b(?:(?:payment[ \t\n\x0B\f\r]+due|amount[ \t\n\x0B\f\r]+payable|payable[ \t\n\x0B\f\r]+amount|total[ \t\n\x0B\f\r]+bill)",
+            r"|(?:minimum|min)[ \t\n\x0B\f\r]+payable|minimum[ \t\n\x0B\f\r]+payment",
+            r"|(?:pay|payment[ \t\n\x0B\f\r]+of)[ \t\n\x0B\f\r]+at[ \t\n\x0B\f\r]+least)\b",
+        ))
+        .expect("static bill amount labels")
+    });
+    let has_bill_marker = [
+        "outstanding amount",
+        "outstanding",
+        "total due",
+        "amount due",
+        "minimum due",
+        "min due",
+        "bill due",
+        "bill amount",
+        "bill of",
+        "statement for",
+        "statement generated",
+        "e-statement",
+        "payment reminder",
+        "is due",
+        "due date",
+        "due on",
+        "pay before",
+        "pay your bill",
+        "overdue",
+    ]
+    .iter()
+    .any(|m| text.contains(m))
+        || EXTRA_AMOUNT_LABELS.is_match(text);
+    if !has_bill_marker {
+        return false;
+    }
+    // Standalone bill reminder signals: no completed spend/charge settlement.
+    let has_settled = ["spent", "debited", "charged", "paid"]
+        .iter()
+        .any(|v| has_unnegated_word(text, v));
+    let has_merchant_anchor =
+        text.contains(" at ") || text.contains(" to ") || text.contains(" from ");
+    let is_paid_min_payment = text.contains("minimum payment") && has_unnegated_word(text, "paid");
+    // If it has a settled spend verb and a merchant anchor, it's likely a
+    // spend alert that merely includes an outstanding/balance header; do not
+    // treat as a bill-only notice (lets parser decide, which already guards
+    // balance/limit figures). Paid minimum-payment confirmations also settle
+    // without an at/to/from anchor. Keep strong reminder cues as bill-only.
+    !(has_settled && (has_merchant_anchor || is_paid_min_payment)) || has_strong_bill_reminder(text)
+}
+
+fn spend_alert_with_bill_header(text: &str) -> bool {
+    // Tradeoff (MED-2): amount-payable / minimum-due / statement headers no
+    // longer veto a completed spend merely because they also carry strong
+    // reminder wording ("is due", "statement generated"). A settled spend
+    // verb + merchant anchor below wins and the parser books the spend
+    // figure (bill figures are balance-prefixed there). Bill-only notices
+    // have no settled spend, so they still reject via `is_bill_notice_only`
+    // / the bill reminder pattern.
+    let has_bill_header = [
+        "outstanding amount",
+        "outstanding",
+        "total due",
+        "amount due",
+        "amount payable",
+        "payable amount",
+        "minimum due",
+        "min due",
+        "bill amount",
+        "total bill amount",
+        "statement generated",
+        "statement for",
+        "e-statement",
+    ]
+    .iter()
+    .any(|m| text.contains(m));
+    if !has_bill_header {
+        return false;
+    }
+    let has_settled = ["spent", "debited", "charged", "paid"]
+        .iter()
+        .any(|v| has_unnegated_word(text, v));
+    let has_merchant_anchor =
+        text.contains(" at ") || text.contains(" to ") || text.contains(" from ");
+    has_settled && has_merchant_anchor
+}
+
+pub(crate) fn is_prospective_refund(text: &str) -> bool {
+    if !text.contains("refund") {
+        return false;
+    }
+    let future_reflect = [
+        "will reflect",
+        "will be reflected",
+        "will be credited",
+        "will be deposited",
+        "will be added",
+        "shall be credited",
+        "shall be reflected",
+        "shall be deposited",
+        "shall be added",
+        "will hit",
+        "will reach",
+        "will show",
+        "expected shortly",
+        "expected soon",
+        "expected in",
+        "expected within",
+        "expected to be credited",
+        "expected to be reflected",
+        "expected to be deposited",
+        "expected to reflect",
+        "expected to credit",
+        "to be credited in",
+        "to be reflected in",
+    ]
+    .iter()
+    .any(|phrase| text.contains(phrase));
+    if future_reflect {
+        // Prospective timing/expectation means not booked, even if text also
+        // says "processed to/into account" (destination anchor must not void
+        // a prospective veto unless a completed credit verb is present).
+        return !has_completed_refund_credit(text);
+    }
+    let has_destination_anchor = text.contains("processed to your bank")
+        || text.contains("processed into your bank")
+        || text.contains("processed to bank")
+        || text.contains("processed into bank");
+    // "processed" alone is not a completed credit. Narrow legacy anchor:
+    // "processed to/into your bank" (real credit confirmations) stays bookable
+    // when no prospective timing exists; generic "processed to your account"
+    // without a completed credit verb is treated as prospective/incomplete.
+    let explicit_not_credited = text.contains("not yet credited")
+        || text.contains("not credited")
+        || text.contains("no credit yet");
+    if has_destination_anchor {
+        return explicit_not_credited && !has_completed_refund_credit(text);
+    }
+    text.contains("processed") && !has_completed_refund_credit(text)
+}
+
+/// Secret-context gate for the evidence snippet (outcome §1c builder
+/// defence): any OTP/passcode/verification/PIN/password/token/CVV/MPIN/TPIN
+/// context drops the snippet to None — never a partial scrub. Evaluated on
+/// NORMALIZED text before the snippet collapses whitespace (a raw
+/// single-space substring misses `verification\tcode`, doubled spaces and
+/// hyphenated forms, which the collapse would then leak): lowercase,
+/// `-`/`_` → space, `.` between alphanumerics dropped (`o.t.p` → `otp`,
+/// `u.p.i` → `upi`), then tokenized on non-alphanumerics and matched with
+/// word boundaries — so `otp` inside `Footpath` no longer hits, while
+/// spaced-out initials (`O T P`) still do. A false positive only loses the
+/// excerpt. The OTP family overlaps the compiled pattern's group 3 above.
+pub(crate) fn has_secret_context(text: &str) -> bool {
+    let lc = text.to_lowercase();
+    let chars: Vec<char> = lc.chars().collect();
+    let mut normalized = String::with_capacity(lc.len());
+    for (i, &c) in chars.iter().enumerate() {
+        if c == '.'
+            && i > 0
+            && chars[i - 1].is_alphanumeric()
+            && chars.get(i + 1).is_some_and(|n| n.is_alphanumeric())
+        {
+            continue;
+        }
+        normalized.push(if c == '-' || c == '_' { ' ' } else { c });
+    }
+    let tokens: Vec<&str> = normalized
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|t| !t.is_empty())
+        .collect();
+
+    // Single-token keywords; a trailing digit run is ignored so glued
+    // forms like `OTP123456` hit exactly as the compiled pattern's
+    // `otp[0-9]*` does, while `footpath`/`pincode` never match.
+    const SINGLE: [&str; 11] = [
+        "otp", "motp", "totp", "passcode", "password", "passwd", "pin", "cvv", "mpin", "tpin",
+        "token",
+    ];
+    if tokens.iter().any(|t| {
+        SINGLE
+            .iter()
+            .any(|kw| t.trim_end_matches(|c: char| c.is_ascii_digit()) == *kw)
+    }) {
+        return true;
+    }
+    // Consecutive-token phrases (separator-proof: any of space/tab/hyphen
+    // between the words tokenizes identically).
+    const PHRASES: [&[&str]; 16] = [
+        &["pass", "code"],
+        &["verification", "code"],
+        &["verification", "pin"],
+        &["security", "code"],
+        &["secret", "code"],
+        &["secret", "pin"],
+        &["authentication", "code"],
+        &["auth", "code"],
+        &["upi", "pin"],
+        &["one", "time", "password"],
+        &["one", "time", "passcode"],
+        &["2fa", "code"],
+        &["confirmation", "code"],
+        &["transaction", "password"],
+        &["do", "not", "share"],
+        &["never", "share"],
+    ];
+    if PHRASES.iter().any(|phrase| {
+        tokens
+            .windows(phrase.len())
+            .any(|w| w.iter().zip(phrase.iter()).all(|(t, p)| t == p))
+    }) {
+        return true;
+    }
+    // Spaced-out initials: runs of single-char tokens spelling a keyword.
+    for n in [3usize, 4] {
+        if tokens.len() >= n {
+            for w in tokens.windows(n) {
+                if w.iter().all(|t| t.chars().count() == 1) {
+                    let joined: String = w.concat();
+                    if ["otp", "pin", "cvv", "mpin", "tpin"].contains(&joined.as_str()) {
+                        return true;
+                    }
+                }
+            }
+        }
+    }
+    // Spaced-out long keywords: maximal runs of >=3 single-char tokens,
+    // concatenated and matched exactly (trailing digits stripped, so a
+    // fully spaced `p a s s w o r d 1 2 3` still hits `password`).
+    const SPACED_SECRETS: [&str; 9] = [
+        "otp", "pin", "cvv", "mpin", "tpin", "password", "passwd", "passcode", "token",
+    ];
+    let mut i = 0;
+    while i < tokens.len() {
+        if tokens[i].chars().count() == 1 {
+            let start = i;
+            while i < tokens.len() && tokens[i].chars().count() == 1 {
+                i += 1;
+            }
+            if i - start >= 3 {
+                let run: String = tokens[start..i].concat();
+                let stripped = run.trim_end_matches(|c: char| c.is_ascii_digit());
+                if SPACED_SECRETS
+                    .iter()
+                    .any(|kw| run == *kw || stripped == *kw)
+                {
+                    return true;
+                }
+            }
+        } else {
+            i += 1;
+        }
+    }
+    false
+}
+
+/// Upcoming/pre-debit markers (the compiled pattern's group 5, lines
+/// above): money is scheduled or in flight, nothing has moved yet.
+/// `text` is expected already-lowercased by the caller.
+pub(crate) fn is_upcoming_notice(lc: &str) -> bool {
+    if [
+        "autopay scheduled",
+        "auto-pay scheduled",
+        "autopay reminder",
+        "auto-pay reminder",
+        "upcoming autopay",
+        "upcoming auto-pay",
+        "upcoming debit",
+        "upcoming mandate",
+        "first debit on",
+        "mandate reminder",
+        "mandate created",
+        "mandate paused",
+        "mandate revoked",
+        "pre-debit",
+        "pre debit",
+        "predebit",
+        "pre-transaction notification",
+        "scheduled for",
+        "scheduled on",
+        "scheduled to be debited",
+        "scheduled to be deducted",
+        "scheduled to be charged",
+        "due to be debited",
+        "due to be deducted",
+        "due to be charged",
+        "will be debited",
+        "will be deducted",
+        "will be charged",
+        "will be credited",
+        "in progress",
+        "processing payment",
+    ]
+    .iter()
+    .any(|m| lc.contains(m))
+    {
+        return true;
+    }
+    let tokens = word_tokens(lc);
+    tokens.contains(&"pending") || tokens.contains(&"initiated") || tokens.contains(&"processing")
+}
+
+/// True if `text` is a non-transaction message. The pattern is static and
+/// covered by the tests below.
 pub fn is_non_transaction(text: &str) -> bool {
     let t = text.trim();
     let lc = t.to_lowercase();
@@ -103,7 +746,28 @@ pub fn is_non_transaction(text: &str) -> bool {
     {
         return false;
     }
-    compiled().is_match(t).unwrap_or(false)
+    // MED-1: a failed EMI debit that still booked its bounce charge is a
+    // real expense (the charge), not a failed transaction. Requires EMI +
+    // failed-debit wording and a completed debit in the fee clause.
+    let tokens = word_tokens(&lc);
+    let is_emi_failed_charge = tokens.contains(&"emi")
+        && (lc.contains("failed to debit") || lc.contains("debit failed"))
+        && has_completed_fee_debit(&lc);
+    if is_emi_failed_charge {
+        return false;
+    }
+    if has_hold_state(&lc) && !has_settled_verb(&lc) {
+        return true;
+    }
+    if is_prospective_refund(&lc) {
+        return true;
+    }
+    // Future-payment wording and other non-bill signals still veto a spend.
+    if non_bill_pattern().is_match(t) {
+        return true;
+    }
+    !spend_alert_with_bill_header(&lc)
+        && (is_bill_notice_only(&lc) || bill_reminder_pattern().is_match(t))
 }
 
 #[cfg(test)]

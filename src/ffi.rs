@@ -40,6 +40,18 @@ pub fn parse_capture(
     engine::parse(&sms_body, &sender, timestamp_ms)
 }
 
+/// Structured outcome for one capture (K2-2): closed kind + confidence +
+/// reason codes + optional evidence snippet. `payment` matches
+/// `parse_capture` exactly; the legacy exports stay behavior-identical.
+#[uniffi::export]
+pub fn parse_capture_outcome(
+    sms_body: String,
+    sender: String,
+    timestamp_ms: i64,
+) -> crate::outcome::ParseOutcome {
+    crate::outcome::parse_outcome(&sms_body, &sender, timestamp_ms)
+}
+
 #[uniffi::export]
 pub fn parse_captures(items: Vec<CaptureInput>) -> Vec<Option<ParsedTransaction>> {
     // Route through engine::parse_batch, not a bare map (audit): the batch
@@ -117,6 +129,14 @@ pub fn is_known_bank_sender(sender: String) -> bool {
     crate::dlt::is_known_bank_sender(&sender)
 }
 
+/// Booking-authority class for a sender: `"bank"`, `"commercial"` or
+/// `"untrusted"`. Kotlin applies the gate before insert; an absent/blank
+/// sender is returned as `"untrusted"` by core and treated as skip there.
+#[uniffi::export]
+pub fn sender_trust_class(sender: String) -> String {
+    crate::dlt::sender_trust_class(&sender).to_string()
+}
+
 #[uniffi::export]
 pub fn apply_smart_rules(merchant: String, rules: Vec<SmartRule>) -> Option<RuleMatch> {
     crate::rules::apply_smart_rules(&merchant, &rules)
@@ -150,6 +170,21 @@ pub fn encode_inbox_line(package: String, text: String, seen_at: String) -> Stri
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ffi_sender_trust_classes() {
+        // Bank: exact known DLT/bare bank codes.
+        assert_eq!(sender_trust_class("AD-HDFCBK-S".into()), "bank");
+        assert_eq!(sender_trust_class("hdfcbk".into()), "bank");
+        // Commercial: other alphabetic senders (transactional DLT + apps).
+        assert_eq!(sender_trust_class("AD-BLUEKART-T".into()), "commercial");
+        assert_eq!(sender_trust_class("com.example.pay".into()), "commercial");
+        // Untrusted: promo headers, personal/purely numeric and absent senders.
+        assert_eq!(sender_trust_class("AD-BLUEKART-P".into()), "untrusted");
+        assert_eq!(sender_trust_class("+919876543210".into()), "untrusted");
+        assert_eq!(sender_trust_class("9876543210".into()), "untrusted");
+        assert_eq!(sender_trust_class("".into()), "untrusted");
+    }
 
     #[test]
     fn ffi_round_trips() {

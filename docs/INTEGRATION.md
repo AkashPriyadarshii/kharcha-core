@@ -48,15 +48,13 @@ decides; you store.
 - **Post-decision enrichment is yours**, same as the Dart side: income→your
   income category, wallet match/auto-create from `accountMask`/`bankName`.
   The core answers insert-or-skip only.
-- **`needs_review`** = weak signal (contextual amount or fallback merchant). Surface it, don't drop it.
+- **`needs_review`** = weak signal. Surface it, don't drop it. Current round-2 truth: contextual amount (amount without a currency symbol), fallback-merchant extraction, or `merchant == "Unknown"` with no corroborating account mask / balance can set it. A corroborating account mask or stated balance can clear the bare-amount case.
 - **`Option` = absence, not error.** `parse_capture`/`parse_captures` return
    null for spam/casual text — and for bodies past 16 KB (`max_body_bytes()`);
    read the limit caller-side if the distinction matters.
 - **Batch drains are capped** at `max_batch_items()` (10,000): the exported
   `parse_captures` keeps the input length and the tail comes back null. Chunk
   bigger backlogs caller-side.
-- **`needs_review`** = exactly one of: contextual amount (amount without a
-  currency symbol) or fallback-merchant extraction. Surface it, don't drop it.
 - **`split_bill` returns `[]`** for count 0 and for absurd counts (>10,000) alike — validate count yourself if the distinction matters.
 - **Threading.** Everything is pure: no globals beyond compiled regexes, no locks, no I/O. Call from any thread, including a background SMS-drain worker. Same input → same output, always.
 
@@ -76,8 +74,12 @@ Tags are the only channel. Each tag ships `kharcha_core-<abi>.so` (arm64-v8a
 for devices, x86_64 for emulator) + the matching `kharcha_core.kt` — always
 as a pair, never mix versions across tags.
 
+`Cargo.toml` is currently `0.2.0`; the latest published tag in this history is
+`v0.2.0` (`af2e27e`, verified local `git tag -l` + remote
+`git ls-remote --tags origin`). Pin consumers to `v0.2.0`.
+
 ```bash
-TAG=v0.1.2
+TAG=v0.2.0
 curl -sSL -o kharcha_core-arm64-v8a.so https://github.com/AkashPriyadarshii/kharcha-core/releases/download/$TAG/kharcha_core-arm64-v8a.so
 curl -sSL -o kharcha_core.kt https://github.com/AkashPriyadarshii/kharcha-core/releases/download/$TAG/kharcha_core.kt
 ```
@@ -87,12 +89,21 @@ curl -sSL -o kharcha_core.kt https://github.com/AkashPriyadarshii/kharcha-core/r
 System.loadLibrary("kharcha_core")
 ```
 
-Bump = re-download at the new tag. The kharcha shell wraps this in
-`scripts/sync-core.sh <tag>` (curl pair + stamp version into BuildConfig).
+Bump = re-download at the new tag. The kharcha shell consumes the core
+from a local sibling build instead: in `kharcha-core`, build with
+`cargo ndk -t arm64-v8a -t x86_64 -o target\jniLibs build --release`,
+copy the `.so` pair (`target\jniLibs\{arm64-v8a,x86_64}\libkharcha_core.so`)
+into `kharcha` `modules/kharcha-engine/android/src/main/jniLibs/<abi>/`,
+copy the UniFFI Kotlin bindings
+(`bindings/kotlin/uniffi/kharcha_core/kharcha_core.kt`) into
+`modules/kharcha-engine/android/src/main/java/uniffi/kharcha_core/`, then
+verify with `python scripts/verify_so_sync.py --core-jni target\jniLibs --app-jni ..\kharcha\modules\kharcha-engine\android\src\main\jniLibs`
+and `python scripts/check_16kb_elf.py --dir ..\kharcha\modules\kharcha-engine\android\src\main\jniLibs`
+(both scripts live in `kharcha-core/scripts/`).
 
-## Local reproducible Android build & `kharcha-rn` consumption
+## Local reproducible Android build & `kharcha` consumption
 
-`kharcha-rn` consumes `kharcha-core` via its local Expo module (`modules/kharcha-engine`):
+`kharcha` consumes `kharcha-core` via its local Expo module (`modules/kharcha-engine`):
 - Native libraries: `modules/kharcha-engine/android/src/main/jniLibs/{arm64-v8a,x86_64}/libkharcha_core.so`
 - Kotlin UniFFI bindings: `modules/kharcha-engine/android/src/main/java/uniffi/kharcha_core/kharcha_core.kt`
 
@@ -102,7 +113,7 @@ To reproduce the exact release `.so` binaries locally on Windows (requires `carg
 .\build-android.ps1
 ```
 
-Pass `-SyncToKharchaRn ..\kharcha-rn\modules\kharcha-engine` to copy the rebuilt `.so` pair and `bindings/kotlin/uniffi/kharcha_core/kharcha_core.kt` into `kharcha-rn`.
+Pass `-SyncToKharchaRn ..\kharcha\modules\kharcha-engine` to copy the rebuilt `.so` pair and `bindings/kotlin/uniffi/kharcha_core/kharcha_core.kt` into `kharcha`. (The script parameter name is historical; the destination path should point at the `kharcha` module.)
 
 ## Regenerating bindings
 

@@ -4,15 +4,111 @@
 >
 > PUBLIC: https://github.com/AkashPriyadarshii/kharcha-core (MIT, `main`).
 
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:aec9ab16b2fbf9b6551ecbaeadafbf88f9baf92eacb8844b50108c3c3de80bbd -->
+
 ## Current status
 
-**v0.2.0 (2026-12-05).** `edition = "2024"`, `[profile.release]` tuned for mobile UniFFI (`opt-level = "z"`, `lto = true`, `codegen-units = 1`, `strip = true`). 94 tests green (34 unit + 44 parity + 16 notifications), clippy zero warnings, three deps (`fancy-regex` 0.21.0 — Dart lookahead ports verbatim; `uniffi` 0.33.0 for the Kotlin/Swift bridge; `aho-corasick` 1.1 for bank DLT code lookup).
+- Adjacent EMI fee labels can confirm a debit when they omit a fee amount or repeat the same amount. A conflicting fee amount prevents the fallback from booking the debit.
 
-New in v0.2.0:
+- Hold handling recognises completed paid clauses in authorisation alerts. Prospective or negated paid wording still leaves the hold in place.
+
+- Card bill amount labels reject bare numeric dates while still accepting anchored bare amounts.
+- Evidence snippets are suppressed when secret context appears in either the original body or the normalized text.
+
+- Card bill due dates retain commas inside month-first dates such as August 25, 2026. Other clause separators still stop date extraction.
+
+<!-- /coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:ea407a14f042a1bda8ad5831194ad5b7e7c0d86cdead4b72bca95cd98bc8cbec -->
+
+Bill headers can accompany a settled charge. Future payment wording such as “will be charged” still prevents booking. Standalone card bill notices with labels such as “payment due” or “minimum payable” reach bill extraction without booking a debit.
+
+First debit notices are classified as upcoming and do not produce a payment.
+
+Card bill extraction keeps the due date when a separate sentence starts with “Statement date.” A comma followed by “statement date” can still label the preceding date.
+
+<!-- /coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:dbd0b9f75e053c76fb6ba6eabc35fe176b1d28b074326083666e84a0c211d496 -->
+
+- Beneficiary account or name details no longer block incoming credits; send-side delivery reports with “credited to the beneficiary” still reject.
+
+- Unbooked captures recognize currency markers before or after an amount. Bare numbers do not trigger `financial_unparsed`.
+
+<!-- /coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:321820f6571e7f13ce1bbfa4af27bcb1b5fcbe9ea102bfc37e1930ae7bd3f9cc -->
+
+**v0.2.0 crate (Cargo.toml), latest git tag `v0.2.0` (`af2e27e`, verified local `git tag -l` + remote `git ls-remote --tags origin`).** `edition = "2024"`, `[profile.release]` tuned for mobile UniFFI (`opt-level = "z"`, `lto = true`, `codegen-units = 1`, `strip = true`, `overflow-checks = true`). Direct deps: `regex` 1, `uniffi` 0.33.0 (Kotlin/Swift bridge); `proptest` 1.12 dev-only. `overflow-checks = true` is set in `[profile.release]` (K4 partial). Measured `cargo test` (2026-12-10, local): **258 passed, 0 failed** (36+0+11+18+22+50+9+16+49+6+29+12+0 across test binaries; +18 is wave-3 `tests/k2_1c_bypasses.rs`, +22 is `tests/k2_1d_bypasses.rs`). FFI exports: **18** (`#[uniffi::export]` in `src/ffi.rs`). Clippy/fmt clean at last verification.
+
+Contextual amount fallback skips bill figures using their original message offsets and can still select a later unprefixed amount. The parity corpus covers both cases.
+
+<!-- /coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:3b3d3abfb0da291b903bac1d24168f4a7acbaa873c05f18ef2ae9ebcbc6224de -->
+
+Release workflow change in this checkout: release notes are selected by tag, with a missing section stopping publication before branch tagging.
+
+<!-- /coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:5077e9b070d140bf1dd4dd81358e928322211720c105bb0049ee973e814af131 -->
+
+Card bill extraction tries the card-group scope first per field (total, minimum, due date, account mask, and issuer), and any missing field falls back independently to the non-card-excluded text. Fallback skips known non-card bill groups, excludes funding-instruction banks from issuer selection, and still recognizes the sender when the bill does not name an issuer.
+
+New in v0.2.0 (landed earlier):
+
+<!-- /coderabbit-ai-generated:v1 -->
 - `src/dlt.rs`: Layer 0 TRAI DLT gate (`-P` promotional dropped; `-T`, `-S`, `-G` allowed) + `is_known_bank_sender`
 - `src/rules.rs`: priority-ordered smart rules engine (`Contains`, `StartsWith`, `Exact`)
 - `src/recurring.rs`: Weekly/Monthly/Yearly subscription cadence detector
 - `src/non_transaction.rs`: NPCI 24h-prior UPI AutoPay Pre-Debit Notification (PDN) & mandate lifecycle guard
+
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:149b087e47bf6af6a97535e7d41bba5bf0725d45ab38b87e12f7cbcf6d42ddfa -->
+
+Working-tree update: parity corpus covers own-account transfer classification, direction, notes, and mask boundaries.
+
+The parity corpus also checks anchored card-bill total extraction and that neither parser entrypoint books the notice.
+
+<!-- /coderabbit-ai-generated:v1 -->
+
+Recent landed work (local, measured):
+- **K1 regex migration (complete):** `fancy-regex` removed; `regex = "1"` (lock 1.13.2). Lookaround rewrites in parser keep corpus behavior; `tests/timing_probes.rs` added.
+- **K2-1 money-truth:** exact paise/money-truth hardening in parser/engine paths (landed in working history).
+- **K2-trust:** `sender_trust_class` FFI export added for consumer DLT/booking trust decisions; Kotlin consumer uses it for booking gate.
+- **K4 partial:** `proptest` suite added, release `overflow-checks = true`, dead `aho-corasick` dependency removed.
+- **K2-1b money-truth bypass fixes (landed, `ad62643`):** G8 could-not-debited forms, G9 prospective refunds, MED outstanding-spend.
+- **K2-1c bypass fixes (landed, wave 3):** challenger-2 variants — EMI-bounce curly/broadened negated-debit forms, prospective-refund shall/expected-shortly, failed-debit charge booking, bill-header spend markers; 18 new tests (`tests/k2_1c_bypasses.rs`), cargo suite then 231 (historical at wave 3; superseded by k2-1d below).
+- **K2-1d bypass fixes (landed):** bill-amount prefix HIGH wrong-amount fix, MED-1 penalty/fee gate, residual bill-header spend, pre-anchor fallback + documented synthetic-only residuals; challenger R3 PASS 38 probes; 22 new tests (`tests/k2_1d_bypasses.rs`), cargo suite now 253.
+- **K4 CI remainder (landed, `ad62643`):** unconditional cargo test/clippy/fmt/audit CI, 16 KB ELF gate, hash-sync gate, NDK r28 pin. Release workflow requests r28b.
+- **cargo-fuzz scaffold (landed, `d5895c1`):** standalone `fuzz/` crate (`parse_capture` target + seed corpus) + Linux nightly CI. Compiles and runs locally under WSL Ubuntu: cargo-fuzz regression PASS (nightly 1.102, clang 21, cargo-fuzz 0.13.2, `CARGO_BUILD_JOBS=2`, corpus replay exit 0, cov 8692; `.wslconfig` 2 GB/2 CPU/1 GB swap written, applies on next restart); GitHub `ubuntu-latest` nightly job still unverified until owner-approved push; not part of the local 253-test count.
+
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:4bbe6f946da0ba9d3ab62581dfe591cfbf60879b18576c3803367d09b7830625 -->
+
+Working tree: the failed EMI exception requires a completed debit in the fee clause. Future fee notices remain unbooked.
+
+Working tree: directional own-account transfer notes require explicit, unambiguous source and destination account references.
+
+Own-account transfer detection now checks ownership at the masked destination account or requires explicit self transfer wording.
+
+<!-- /coderabbit-ai-generated:v1 -->
+
+Pending (not claimed landed): consumer DB v7 + card-bill UI wiring in `kharcha` (blocked on the owner privacy decision re SMS evidence on booked transactions); fuzz CI proof (above); rebuild/sync consumer `.so` + regenerated Kotlin bindings as needed per FFI/behavior change; final device loop on user go. (`ParseOutcome`/K2-2 and `extract_card_bill` have landed in `kharcha-core`.)
 
 Better-than-parents bets shipped:
 - `engine::parse(sms, sender, ts)` — single entry, sender-aware dispatch shape
@@ -34,12 +130,12 @@ Better-than-parents bets shipped:
 
 ## Next up (needs "go" per slice)
 
-1. **FFI bindings done (2026-09-16).** `ffi.rs` + scaffolding + `cdylib`;
-   `bindings/kotlin/uniffi/kharcha_core/kharcha_core.kt` (74 KB) generated
-   with uniffi-bindgen 0.33.0 — all FFI fns + records + enums verified.
-   Regen: `uniffi-bindgen generate --library ./target/debug/kharcha_core.dll --language kotlin --out-dir ./bindings/kotlin` (run from crate dir).
-2. v1.x: bank backends behind `engine::parse` (specific-first dispatch, written fresh)
-3. Corpus growth: harvest harder SMS samples from kharcha test dir + field captures
+1. **Structured `ParseOutcome`/K2-2 + card-bill extraction (core landed)** — `parse_outcome` (`src/outcome.rs`) and `extract_card_bill` (`src/parser.rs`) are landed in `kharcha-core` (`tests/k2_2_outcomes.rs`, `tests/k2_2_card_bill.rs`).
+2. **DB v7 + consumer card-bill wiring (native B)** — blocked on the owner privacy decision re SMS evidence on booked transactions; not landed in the consumer snapshot.
+3. **cargo-fuzz CI proof** — first GitHub `ubuntu-latest` CI run after owner-approved push (scaffold landed; WSL Ubuntu local cargo-fuzz regression PASS — nightly 1.102, clang 21, cargo-fuzz 0.13.2, `CARGO_BUILD_JOBS=2`, corpus replay exit 0, cov 8692; `.wslconfig` 2 GB/2 CPU/1 GB swap written, applies on next restart; CI still unverified until push).
+4. **FFI/bindings discipline** — after any FFI shape change: rebuild `.so` (arm64 + x86_64 as needed), regenerate Kotlin bindings with uniffi-bindgen 0.33.0, copy pair into kharcha module together. kharcha-core is a vendored sibling repo (hash-sync gated), not a git submodule.
+5. v1.x: bank backends behind `engine::parse` (specific-first dispatch, written fresh).
+6. Corpus growth: harvest harder SMS samples from kharcha test dir + field captures.
 
 Direction locked (owner): Flutter/Dart is being removed. Consumers are
 Kotlin (uniffi/JNI) + Rust only. `docs/INTEGRATION.md` (human) +
@@ -73,3 +169,13 @@ first). v1.x: multi-currency amounts (AED/SGD…), UPI Lite top-up transfer-type
   merchant (income still correct), multi-txn SMS takes first amount, holds
   ("blocked Rs 500") skipped until the debit SMS, fraud detection out of scope,
   transliterated merchants → Unknown (pinned). Pure functions — thread-safe.
+
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:682b3bad6bfce9f8b7560009a298f46cd3b3544a95e50dba326ef414297e7b98 -->
+
+## EMI bounce fee parsing
+
+The parser requires the fee label, settled verb, and amount to appear in one clause, in either verb/label order, and does not mix fee details across unrelated clauses (`tests/parity.rs:272-280`). It ignores the failed EMI clause while retaining fallbacks for unlabeled completed debits (including `"has now been debited"`) and adjacent settled fee-label sentences whose stated amount (prefix or trailing currency) matches the debit. The fallback requires completed wording that directly links the selected amount to the debit, so wording like “will be debited” does not book a fee.
+
+<!-- /coderabbit-ai-generated:v1 -->

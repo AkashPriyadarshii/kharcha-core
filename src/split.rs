@@ -36,25 +36,36 @@ pub fn simplify_debts(balances: &[(String, i64)]) -> Vec<DebtSettlement> {
         return Vec::new();
     }
 
-    // Safety guard: net balances must sum to 0 (within standard split tolerances)
-    let sum: i64 = balances.iter().map(|(_, b)| *b).sum();
+    // Safety guard: net balances must sum to 0. Checked arithmetic: hostile
+    // extremes return empty rather than panic (debug) or wrap (release).
+    let mut sum: i128 = 0;
+    for (_, balance) in balances {
+        if *balance == i64::MIN {
+            return Vec::new();
+        }
+        let Some(next) = sum.checked_add(i128::from(*balance)) else {
+            return Vec::new();
+        };
+        sum = next;
+    }
     if sum != 0 {
         return Vec::new();
     }
 
-    // Separate into debtors (amount < 0) and creditors (amount > 0)
-    // Debtor stores positive amount owed for ease of calculation
-    let mut debtors: Vec<(String, i64)> = balances
-        .iter()
-        .filter(|(_, b)| *b < 0)
-        .map(|(name, b)| (name.clone(), -b))
-        .collect();
-
-    let mut creditors: Vec<(String, i64)> = balances
-        .iter()
-        .filter(|(_, b)| *b > 0)
-        .map(|(name, b)| (name.clone(), *b))
-        .collect();
+    // Separate into debtors (amount < 0) and creditors (amount > 0).
+    // Debtor stores positive amount owed for ease of calculation.
+    let mut debtors: Vec<(String, i64)> = Vec::new();
+    let mut creditors: Vec<(String, i64)> = Vec::new();
+    for (name, balance) in balances {
+        if *balance < 0 {
+            let Some(amount_owed) = balance.checked_neg() else {
+                return Vec::new();
+            };
+            debtors.push((name.clone(), amount_owed));
+        } else if *balance > 0 {
+            creditors.push((name.clone(), *balance));
+        }
+    }
 
     let mut settlements = Vec::new();
 
@@ -74,9 +85,15 @@ pub fn simplify_debts(balances: &[(String, i64)]) -> Vec<DebtSettlement> {
         });
 
         if debt > settle_amount {
-            debtors.push((debtor_name, debt - settle_amount));
+            let Some(remaining_debt) = debt.checked_sub(settle_amount) else {
+                return Vec::new();
+            };
+            debtors.push((debtor_name, remaining_debt));
         } else if credit > settle_amount {
-            creditors.push((creditor_name, credit - settle_amount));
+            let Some(remaining_credit) = credit.checked_sub(settle_amount) else {
+                return Vec::new();
+            };
+            creditors.push((creditor_name, remaining_credit));
         }
     }
 
