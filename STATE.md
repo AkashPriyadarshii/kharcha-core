@@ -6,7 +6,7 @@
 
 ## Current status
 
-**v0.2.0 crate (Cargo.toml), latest git tag `v0.1.2` (historical).** `edition = "2024"`, `[profile.release]` tuned for mobile UniFFI (`opt-level = "z"`, `lto = true`, `codegen-units = 1`, `strip = true`, `overflow-checks = true`). Direct deps: `regex` 1, `uniffi` 0.33.0 (Kotlin/Swift bridge); `proptest` 1.12 dev-only. `overflow-checks = true` is set in `[profile.release]` (K4 partial). Measured `cargo test` (2026-12-09, local): **202 passed, 0 failed** (36+0+50+9+16+44+6+29+12+0 across test binaries). FFI exports: **18** (`#[uniffi::export]` in `src/ffi.rs`). Clippy/fmt clean at last verification.
+**v0.2.0 crate (Cargo.toml), latest git tag `v0.1.2` (historical).** `edition = "2024"`, `[profile.release]` tuned for mobile UniFFI (`opt-level = "z"`, `lto = true`, `codegen-units = 1`, `strip = true`, `overflow-checks = true`). Direct deps: `regex` 1, `uniffi` 0.33.0 (Kotlin/Swift bridge); `proptest` 1.12 dev-only. `overflow-checks = true` is set in `[profile.release]` (K4 partial). Measured `cargo test` (2026-12-10, local, re-measured in docs refresh): **213 passed, 0 failed** (36+0+11+50+9+16+44+6+29+12+0 across test binaries). FFI exports: **18** (`#[uniffi::export]` in `src/ffi.rs`). Clippy/fmt clean at last verification.
 
 New in v0.2.0 (landed earlier):
 - `src/dlt.rs`: Layer 0 TRAI DLT gate (`-P` promotional dropped; `-T`, `-S`, `-G` allowed) + `is_known_bank_sender`
@@ -19,8 +19,11 @@ Recent landed work (local, measured):
 - **K2-1 money-truth:** exact paise/money-truth hardening in parser/engine paths (landed in working history).
 - **K2-trust:** `sender_trust_class` FFI export added for consumer DLT/booking trust decisions; Kotlin consumer uses it for booking gate.
 - **K4 partial:** `proptest` suite added, release `overflow-checks = true`, dead `aho-corasick` dependency removed.
+- **K2-1b money-truth bypass fixes (landed, `ad62643`):** G8 could-not-debited forms, G9 prospective refunds, MED outstanding-spend.
+- **K4 CI remainder (landed, `ad62643`):** unconditional cargo test/clippy/fmt/audit CI, 16 KB ELF gate, hash-sync gate, NDK r28 pin.
+- **cargo-fuzz scaffold (landed, `d5895c1`):** standalone `fuzz/` crate (`parse_capture` target + seed corpus) + Linux nightly CI. **Not compiled locally** — first proof on ubuntu CI after owner-approved push; not part of the local 213-test count.
 
-Pending (not claimed landed): K2-1b HIGH bypass fixes; K4 CI/16KB/hash-sync remainder; rebuild/sync consumer `.so` + regenerated Kotlin bindings as needed per FFI/behavior change; final device loop on user go.
+Pending (not claimed landed): structured `ParseOutcome`/K2-2; DB v7 + card-bill extraction (native B, blocked on the owner privacy decision re SMS evidence on booked transactions); fuzz CI proof (above); rebuild/sync consumer `.so` + regenerated Kotlin bindings as needed per FFI/behavior change; final device loop on user go.
 
 Better-than-parents bets shipped:
 - `engine::parse(sms, sender, ts)` — single entry, sender-aware dispatch shape
@@ -42,11 +45,12 @@ Better-than-parents bets shipped:
 
 ## Next up (needs "go" per slice)
 
-1. **K2-1b HIGH bypass fixes** — close remaining money-truth/parser bypasses identified in review; add corpus rows first (regression rule).
-2. **K4 remainder** — CI wiring, 16KB cap/hash-sync checks, and any remaining hardening not in the partial land.
-3. **FFI/bindings discipline** — after any FFI shape change: rebuild `.so` (arm64 + x86_64 as needed), regenerate Kotlin bindings with uniffi-bindgen 0.33.0, copy pair into kharcha module together.
-4. v1.x: bank backends behind `engine::parse` (specific-first dispatch, written fresh).
-5. Corpus growth: harvest harder SMS samples from kharcha test dir + field captures.
+1. **Structured `ParseOutcome`/K2-2** — blocked on the owner privacy decision re SMS evidence on booked transactions; add corpus rows first (regression rule).
+2. **DB v7 + card-bill extraction (native B)** — same privacy-decision block as above; not landed in core or the consumer snapshot.
+3. **cargo-fuzz CI proof** — first ubuntu CI run after owner-approved push (scaffold landed; not compiled locally).
+4. **FFI/bindings discipline** — after any FFI shape change: rebuild `.so` (arm64 + x86_64 as needed), regenerate Kotlin bindings with uniffi-bindgen 0.33.0, copy pair into kharcha module together. kharcha-core is a vendored sibling repo (hash-sync gated), not a git submodule.
+5. v1.x: bank backends behind `engine::parse` (specific-first dispatch, written fresh).
+6. Corpus growth: harvest harder SMS samples from kharcha test dir + field captures.
 
 Direction locked (owner): Flutter/Dart is being removed. Consumers are
 Kotlin (uniffi/JNI) + Rust only. `docs/INTEGRATION.md` (human) +
