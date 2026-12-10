@@ -442,6 +442,18 @@ fn balance_prefix_does_not_corrupt_amount() {
 }
 
 #[test]
+fn contextual_amount_skips_bill_header() {
+    let bill = "A/c XX7788. Bill amount of Rs 9,999 due on 25th. Card spent at Swiggy.";
+    assert!(parse_upi_notification(bill).is_none());
+
+    let p = parsed(
+        "A/c XX7788. Bill amount of Rs 9,999 due on 25th. Your card debited by 500.00 at Swiggy.",
+    );
+    assert_eq!(p.amount_paise, 50_000);
+    assert!(p.needs_review);
+}
+
+#[test]
 fn p2p_narration() {
     let p = parsed("Your A/c debited for Rs 850. Info: UPI/P2P/123456789012/Rahul Sharma/HDFC");
     assert_eq!(p.amount_paise, 85000);
