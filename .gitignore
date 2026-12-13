@@ -11,9 +11,8 @@
 .DS_Store
 Thumbs.db
 
-# Rust lib convention: no lockfile for libraries (consumers resolve).
-# Remove this line if you ever publish a binary-led workflow.
-Cargo.lock
+# Cargo.lock is COMMITTED (v1.0.7 C8): the shipped .so pair must build
+# from a pinned dependency set, not whatever resolves on release day.
 
 # Local uniffi / Android keystores — never public
 *.jks
