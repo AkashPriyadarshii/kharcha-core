@@ -116,7 +116,9 @@ fn evidence_snippet(text: &str) -> (Option<String>, bool) {
 /// classified bill → upcoming (incl. prospective refund) → financial →
 /// non-financial.
 pub fn parse_outcome(sms_body: &str, sender: &str, timestamp_ms: i64) -> ParseOutcome {
-    if sms_body.len() > crate::engine::MAX_BODY_BYTES {
+    if sms_body.len() > crate::engine::MAX_BODY_BYTES
+        || sender.len() > crate::engine::MAX_BODY_BYTES
+    {
         return bare("non_financial", 1.0, vec!["oversize"]);
     }
     if crate::dlt::is_promotional_sender(sender) {

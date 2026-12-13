@@ -407,6 +407,167 @@ fn neft_reversal_credited_books_income_with_reversal_info() {
     assert!(o.info_reasons.contains(&"reversal".to_string()), "{o:?}");
 }
 
+// ---- C5: FFI input caps (reject, never panic/hang) ----------------------
+
+#[test]
+fn ffi_oversize_sender_is_rejected_not_booked() {
+    let big_sender = "A".repeat(16 * 1024 + 1);
+    let body = "INR 450.00 debited for SWIGGY. UPI Ref 123456789012";
+    assert_eq!(
+        kharcha_core::ffi::sender_trust_class(big_sender.clone()),
+        "untrusted"
+    );
+    assert!(!kharcha_core::ffi::is_known_bank_sender(big_sender.clone()));
+    assert!(!kharcha_core::ffi::is_promotional_dlt_sender(big_sender.clone()));
+    assert!(
+        kharcha_core::ffi::parse_capture(
+            body.to_string(),
+            big_sender.clone(),
+            1_700_000_000_000
+        )
+        .is_none()
+    );
+    assert!(parse(body, &big_sender, 1_700_000_000_000).is_none());
+    let o = kharcha_core::ffi::parse_capture_outcome(
+        body.to_string(),
+        big_sender,
+        1_700_000_000_000,
+    );
+    assert_eq!(o.kind, "non_financial", "{o:?}");
+    assert!(o.review_reasons.contains(&"oversize".to_string()), "{o:?}");
+    assert!(o.payment.is_none());
+}
+
+#[test]
+fn ffi_oversize_text_exports_fail_closed() {
+    let big = "x".repeat(16 * 1024 + 1);
+    // is_spam: oversize text is treated as spam (fail-closed), not scanned.
+    assert!(kharcha_core::ffi::is_spam(big.clone()));
+    assert_eq!(kharcha_core::ffi::normalize_merchant_text(big.clone()), "");
+    assert_eq!(kharcha_core::ffi::parse_amount(Some(big.clone())), None);
+    assert_eq!(
+        kharcha_core::ffi::encode_inbox_line(
+            "pkg".to_string(),
+            big.clone(),
+            "2026-01-01".to_string()
+        ),
+        ""
+    );
+    assert_eq!(
+        kharcha_core::ffi::encode_inbox_line(
+            big,
+            "text".to_string(),
+            "2026-01-01".to_string()
+        ),
+        ""
+    );
+}
+
+#[test]
+fn ffi_oversize_vec_exports_fail_closed() {
+    use kharcha_core::ffi::{BalanceInput, CaptureInput};
+    // simplify_debts: >10k balances would hit the O(n^2) loop. Alternating
+    // signs so the uncapped path would return real settlements.
+    let balances: Vec<BalanceInput> = (0..10_001)
+        .map(|i| BalanceInput {
+            name: format!("p{i}"),
+            net_balance_paise: if i % 2 == 0 { 100 } else { -100 },
+        })
+        .collect();
+    assert!(kharcha_core::ffi::simplify_debts(balances).is_empty());
+
+    // detect_recurring: >10k inputs rejected. Monthly spacing so the
+    // uncapped path would return a real subscription.
+    let txns: Vec<kharcha_core::RecurringInput> = (0..10_001)
+        .map(|i| kharcha_core::RecurringInput {
+            merchant: "Netflix".to_string(),
+            amount_paise: 49900,
+            timestamp_ms: i * 30 * 86_400_000,
+        })
+        .collect();
+    assert!(kharcha_core::ffi::detect_recurring_subscriptions(txns).is_empty());
+
+    // categorize: >10k rules rejected.
+    let rules: Vec<kharcha_core::Rule> = (0..10_001)
+        .map(|_| kharcha_core::Rule::new("swiggy", "builtin", 1))
+        .collect();
+    assert!(kharcha_core::ffi::categorize_merchant("Swiggy".to_string(), rules).is_none());
+
+    // smart rules: >10k rules rejected.
+    let smart: Vec<kharcha_core::SmartRule> = (0..10_001)
+        .map(|_| kharcha_core::SmartRule {
+            id: "r".to_string(),
+            condition: kharcha_core::RuleCondition::Contains {
+                text: "swiggy".to_string(),
+            },
+            category: None,
+            normalized_merchant: None,
+            priority: 1,
+        })
+        .collect();
+    assert!(kharcha_core::ffi::apply_smart_rules("Swiggy".to_string(), smart).is_none());
+
+    // check_capture: >10k existing rows fail closed (Skip, never Insert).
+    let existing: Vec<kharcha_core::ExistingRow> = (0..10_001)
+        .map(|_| kharcha_core::ExistingRow {
+            upi_ref: None,
+            amount_paise: 100,
+            is_income: false,
+            txn_ms: 1000,
+            is_deleted: false,
+            content_hash: None,
+        })
+        .collect();
+    assert_eq!(
+        kharcha_core::ffi::check_capture(
+            Some("ABC12345".to_string()),
+            45000,
+            false,
+            2000,
+            Some(7),
+            existing,
+        ),
+        kharcha_core::CaptureDecision::Skip {
+            backfill_ref: false
+        }
+    );
+
+    // apply_filter: >10k rows rejected.
+    let rows: Vec<kharcha_core::TxRow> = (0..10_001)
+        .map(|_| kharcha_core::TxRow {
+            id: 1,
+            amount_paise: 10000,
+            merchant: "Zomato".to_string(),
+            category_id: Some(1),
+            payment_method: "upi".to_string(),
+            is_income: false,
+            txn_ms: 5,
+            note: None,
+            upi_ref: None,
+        })
+        .collect();
+    let f = kharcha_core::TransactionFilter::default();
+    assert!(kharcha_core::ffi::apply_filter(f, rows).is_empty());
+
+    // parse_captures count cap remains (tail None, length preserved).
+    // Only the head item parses (keeps this suite fast); tail is "hi".
+    let items: Vec<CaptureInput> = (0..10_001)
+        .map(|i| CaptureInput {
+            body: if i == 0 {
+                "₹450 paid to Swiggy".to_string()
+            } else {
+                "hi".to_string()
+            },
+            sender: "gpay".to_string(),
+            timestamp_ms: 1,
+        })
+        .collect();
+    let out = kharcha_core::ffi::parse_captures(items);
+    assert_eq!(out.len(), 10_001);
+    assert!(out[0].is_some());
+    assert!(out[10_000].is_none());
+}
+
 #[test]
 fn promo_mentioning_reversed_does_not_book_credit() {
     for sms in [

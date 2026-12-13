@@ -1,6 +1,21 @@
 //! FFI surface (uniffi → Kotlin/JVM first, Swift/Python later).
 //! Core modules stay FFI-agnostic (lifetimes, slices, &str); every exported
 //! fn takes/returns owned types only. New API? Wrap it here, never in core.
+//!
+//! Input caps (v1.0.7 C5): every String param is capped at the parse-body
+//! pattern (`MAX_BODY_BYTES` = 16 KB) and every Vec at `MAX_BATCH_ITEMS`
+//! (10k). Oversize input is REJECTED with the export's fail-closed empty
+//! value (None / empty / false / `"untrusted"` / Skip) — never a panic,
+//! never a scan of megabytes. Signatures are unchanged (no Result
+//! exports), matching the existing Option/empty failure mode.
+//!
+//! Panic-path audit (C5): the only `expect`/`unwrap` sites reachable from
+//! input are compile-time-constant static regexes (`expect("static
+//! pattern")` in parser/non_transaction — a bad edit fails first-touch in
+//! tests, patterns are code, not input), `amount.get(0).expect("whole
+//! match")` (group 0 always present on a regex match), and guarded
+//! indexing (`windows(2)`, len-checked `parts[]`/`last()`). Left as-is by
+//! design; caps above bound allocation before any of them run.
 
 use crate::{
     CaptureDecision, ExistingRow, ParsedTransaction, RecurringInput, RecurringSubscription, Rule,
@@ -21,6 +36,18 @@ use crate::{
 pub struct BalanceInput {
     pub name: String,
     pub net_balance_paise: i64,
+}
+
+/// C5 caps, reusing the parse-body authorities (single source in engine).
+const MAX_TEXT_BYTES: usize = engine::MAX_BODY_BYTES;
+const MAX_VEC_ITEMS: usize = engine::MAX_BATCH_ITEMS;
+
+fn text_ok(s: &str) -> bool {
+    s.len() <= MAX_TEXT_BYTES
+}
+
+fn vec_ok<T>(v: &[T]) -> bool {
+    v.len() <= MAX_VEC_ITEMS
 }
 
 /// One batch-drain item (uniffi has no tuples).
@@ -73,6 +100,18 @@ pub fn check_capture(
     candidate_hash: Option<u64>,
     existing: Vec<ExistingRow>,
 ) -> CaptureDecision {
+    // C5 fail-closed: oversize candidate/existing never inserts (a flooded
+    // existing list must not bypass dedupe by forcing Insert).
+    if candidate_ref.as_deref().is_some_and(|r| !text_ok(r))
+        || !vec_ok(&existing)
+        || existing
+            .iter()
+            .any(|r| r.upi_ref.as_deref().is_some_and(|u| !text_ok(u)))
+    {
+        return CaptureDecision::Skip {
+            backfill_ref: false,
+        };
+    }
     decide_capture_core(
         candidate_ref.as_deref(),
         amount_paise,
@@ -85,11 +124,22 @@ pub fn check_capture(
 
 #[uniffi::export]
 pub fn categorize_merchant(merchant: String, rules: Vec<Rule>) -> Option<Rule> {
+    if !text_ok(&merchant)
+        || !vec_ok(&rules)
+        || rules
+            .iter()
+            .any(|r| !text_ok(&r.pattern) || !text_ok(&r.rule_type))
+    {
+        return None;
+    }
     categorize_core(&merchant, &rules).cloned()
 }
 
 #[uniffi::export]
 pub fn normalize_merchant_text(raw: String) -> String {
+    if !text_ok(&raw) {
+        return String::new();
+    }
     normalize_merchant(&raw)
 }
 
@@ -102,6 +152,10 @@ pub fn split_bill(total_paise: i64, count: u64) -> Vec<i64> {
 
 #[uniffi::export]
 pub fn simplify_debts(balances: Vec<BalanceInput>) -> Vec<DebtSettlement> {
+    // C5: the core loop is O(n^2 log n); cap before it ever runs.
+    if !vec_ok(&balances) || balances.iter().any(|b| !text_ok(&b.name)) {
+        return Vec::new();
+    }
     let input: Vec<(String, i64)> = balances
         .into_iter()
         .map(|b| (b.name, b.net_balance_paise))
@@ -121,12 +175,12 @@ pub fn max_batch_items() -> u64 {
 
 #[uniffi::export]
 pub fn is_promotional_dlt_sender(sender: String) -> bool {
-    crate::dlt::is_promotional_sender(&sender)
+    text_ok(&sender) && crate::dlt::is_promotional_sender(&sender)
 }
 
 #[uniffi::export]
 pub fn is_known_bank_sender(sender: String) -> bool {
-    crate::dlt::is_known_bank_sender(&sender)
+    text_ok(&sender) && crate::dlt::is_known_bank_sender(&sender)
 }
 
 /// Booking-authority class for a sender: `"bank"`, `"commercial"` or
@@ -134,36 +188,80 @@ pub fn is_known_bank_sender(sender: String) -> bool {
 /// sender is returned as `"untrusted"` by core and treated as skip there.
 #[uniffi::export]
 pub fn sender_trust_class(sender: String) -> String {
+    if !text_ok(&sender) {
+        return "untrusted".to_string();
+    }
     crate::dlt::sender_trust_class(&sender).to_string()
 }
 
 #[uniffi::export]
 pub fn apply_smart_rules(merchant: String, rules: Vec<SmartRule>) -> Option<RuleMatch> {
+    fn opt_ok(s: &Option<String>) -> bool {
+        s.as_deref().is_none_or(text_ok)
+    }
+    fn rule_ok(r: &SmartRule) -> bool {
+        let cond_ok = match &r.condition {
+            crate::RuleCondition::Contains { text } | crate::RuleCondition::Exact { text } => {
+                text_ok(text)
+            }
+            crate::RuleCondition::StartsWith { prefix } => text_ok(prefix),
+        };
+        text_ok(&r.id) && cond_ok && opt_ok(&r.category) && opt_ok(&r.normalized_merchant)
+    }
+    if !text_ok(&merchant) || !vec_ok(&rules) || rules.iter().any(|r| !rule_ok(r)) {
+        return None;
+    }
     crate::rules::apply_smart_rules(&merchant, &rules)
 }
 
 #[uniffi::export]
 pub fn detect_recurring_subscriptions(txns: Vec<RecurringInput>) -> Vec<RecurringSubscription> {
+    if !vec_ok(&txns) || txns.iter().any(|t| !text_ok(&t.merchant)) {
+        return Vec::new();
+    }
     crate::recurring::detect_recurring(&txns)
 }
 
 #[uniffi::export]
 pub fn parse_amount(text: Option<String>) -> Option<i64> {
+    if text.as_deref().is_some_and(|t| !text_ok(t)) {
+        return None;
+    }
     parse_amount_paise(text.as_deref())
 }
 
 #[uniffi::export]
 pub fn is_spam(text: String) -> bool {
-    is_non_transaction(&text)
+    // Fail-closed: oversize text is spam, not scanned.
+    !text_ok(&text) || is_non_transaction(&text)
 }
 
 #[uniffi::export]
 pub fn apply_filter(f: TransactionFilter, rows: Vec<TxRow>) -> Vec<TxRow> {
+    fn opt_ok(s: &Option<String>) -> bool {
+        s.as_deref().is_none_or(text_ok)
+    }
+    if !text_ok(&f.query)
+        || !opt_ok(&f.merchant)
+        || !opt_ok(&f.payment_method)
+        || !vec_ok(&rows)
+        || rows.iter().any(|r| {
+            !text_ok(&r.merchant)
+                || !text_ok(&r.payment_method)
+                || !opt_ok(&r.note)
+                || !opt_ok(&r.upi_ref)
+        })
+    {
+        return Vec::new();
+    }
     f.apply(&rows).into_iter().cloned().collect()
 }
 
 #[uniffi::export]
 pub fn encode_inbox_line(package: String, text: String, seen_at: String) -> String {
+    if !text_ok(&package) || !text_ok(&text) || !text_ok(&seen_at) {
+        return String::new();
+    }
     encode_inbox_line_core(&package, &text, &seen_at)
 }
 

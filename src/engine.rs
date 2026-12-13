@@ -76,7 +76,12 @@ pub fn resolve_bank_from_sender(sender: &str) -> Option<&'static str> {
 
 /// Sender-aware parse. Today every sender routes to the generic backend.
 pub fn parse(sms_body: &str, sender: &str, timestamp_ms: i64) -> Option<ParsedTransaction> {
-    if sms_body.len() > MAX_BODY_BYTES || crate::dlt::is_promotional_sender(sender) {
+    // C5: sender joins the body under the same 16 KB cap — an oversize
+    // sender is a paste-attack/corrupt read, never a booking.
+    if sms_body.len() > MAX_BODY_BYTES
+        || sender.len() > MAX_BODY_BYTES
+        || crate::dlt::is_promotional_sender(sender)
+    {
         return None;
     }
     // Booking authority (v1.0.7 C3): sender trust now gates booking, not
