@@ -1431,8 +1431,18 @@ fn credited_to_non_account_target(lower: &str) -> bool {
     // Account-ish target tokens: any of these within the first few tokens
     // after "to" means the money lands in the user's own account/wallet/card.
     const ACCOUNT_TOKENS: &[&str] = &[
-        "a/c", "acct", "account", "wallet", "balance", "card", "credit", "savings", "current",
-        "bank", "you", "beneficiary",
+        "a/c",
+        "acct",
+        "account",
+        "wallet",
+        "balance",
+        "card",
+        "credit",
+        "savings",
+        "current",
+        "bank",
+        "you",
+        "beneficiary",
     ];
     for kw in [
         "credited to ",
@@ -1460,7 +1470,12 @@ fn credited_to_non_account_target(lower: &str) -> bool {
                 // "Deposited to Axis Bank ••••4321": a bullet mask right
                 // after the target also marks the user's own account.
                 || rest.chars().take(40).any(|c| c == '•' || c == '●');
-            if !accountish && rest.chars().next().is_some_and(|c| c.is_ascii_alphanumeric()) {
+            if !accountish
+                && rest
+                    .chars()
+                    .next()
+                    .is_some_and(|c| c.is_ascii_alphanumeric())
+            {
                 return true;
             }
         }

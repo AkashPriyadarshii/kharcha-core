@@ -44,8 +44,7 @@ fn genuine_refund_to_account_still_books_income() {
         "Rs 931.51 refunded to your A/c XX1234. Ref 123456789012",
         "INR 450.00 credited to Credit Card XX9900 on 20-Sep-26 towards refund from SWIGGY. Avail Lmt: INR 1,12,750.00.",
     ] {
-        let p = parse_upi_notification(sms)
-            .unwrap_or_else(|| panic!("expected booking: {sms}"));
+        let p = parse_upi_notification(sms).unwrap_or_else(|| panic!("expected booking: {sms}"));
         assert!(p.is_income, "genuine refund must stay income: {sms}");
     }
 }
@@ -53,8 +52,7 @@ fn genuine_refund_to_account_still_books_income() {
 #[test]
 fn credited_to_wallet_and_to_you_still_book_income() {
     // Account-ish targets stay income (existing corpus shapes).
-    let wallet =
-        parse_upi_notification("Cashback of ₹50 credited to your Paytm wallet").unwrap();
+    let wallet = parse_upi_notification("Cashback of ₹50 credited to your Paytm wallet").unwrap();
     assert!(wallet.is_income);
 
     let to_you = parse_upi_notification("Rs 500 credited to you by Meena Kapoor. Ref 123456789012")
@@ -221,15 +219,15 @@ fn bob_parenthesised_balance_is_not_the_amount() {
 #[test]
 fn bob_tiny_credit_with_fragment_balance_flags_suspect() {
     // The observed ledger shape: Rs1.00 income, balance 136 paise.
-    let body =
-        "INR 1.00 credited to A/c XX7821 from SALARY. Avl Bal: Rs 1.36. Ref 123456789012";
+    let body = "INR 1.00 credited to A/c XX7821 from SALARY. Avl Bal: Rs 1.36. Ref 123456789012";
     let p = parse_upi_notification(body).expect("books");
     assert_eq!(p.amount_paise, 100);
     assert_eq!(p.balance_paise, Some(136));
     assert!(p.is_income);
     let o = parse_outcome(body, "AD-BOBTXN-S", 1_700_000_000_000);
     assert!(
-        o.info_reasons.contains(&"balance_fragment_suspect".to_string()),
+        o.info_reasons
+            .contains(&"balance_fragment_suspect".to_string()),
         "{o:?}"
     );
 }
@@ -245,7 +243,10 @@ fn bob_tiny_credit_with_real_large_balance_books_without_suspect() {
     assert!(p.is_income);
     let o = parse_outcome(body, "AD-BOBTXN-S", 1_700_000_000_000);
     assert_eq!(o.kind, "credit");
-    assert!(!o.info_reasons.contains(&"balance_fragment_suspect".to_string()));
+    assert!(
+        !o.info_reasons
+            .contains(&"balance_fragment_suspect".to_string())
+    );
 }
 
 #[test]
@@ -263,14 +264,20 @@ fn bob_balance_available_prefix_is_not_the_amount() {
 
 #[test]
 fn bihar_truncated_narration_merchant_flags_suspect() {
-    for merchant in ["Bihar School Exa", "Bihar School Ex", "Bihar School E", "Bihar School"] {
+    for merchant in [
+        "Bihar School Exa",
+        "Bihar School Ex",
+        "Bihar School E",
+        "Bihar School",
+    ] {
         let body = format!(
             "A/c XX7821 debited for INR 430.00 on 18-Sep-26 by UPI/426190283719/{merchant}. Ref 123456789012"
         );
         let o = parse_outcome(&body, "AD-BOBTXN-S", 1_700_000_000_000);
         assert_eq!(o.kind, "debit", "{merchant}: {o:?}");
         assert!(
-            o.info_reasons.contains(&"merchant_truncated_suspect".to_string()),
+            o.info_reasons
+                .contains(&"merchant_truncated_suspect".to_string()),
             "{merchant}: {o:?}"
         );
     }
@@ -285,7 +292,10 @@ fn short_narration_and_non_narration_merchants_do_not_flag_truncation() {
         1_700_000_000_000,
     );
     assert_eq!(o.kind, "debit", "{o:?}");
-    assert!(!o.info_reasons.contains(&"merchant_truncated_suspect".to_string()));
+    assert!(
+        !o.info_reasons
+            .contains(&"merchant_truncated_suspect".to_string())
+    );
 
     // 11-char narration merchant: below the band.
     let o = parse_outcome(
@@ -293,7 +303,11 @@ fn short_narration_and_non_narration_merchants_do_not_flag_truncation() {
         "AD-BOBTXN-S",
         1_700_000_000_000,
     );
-    assert!(!o.info_reasons.contains(&"merchant_truncated_suspect".to_string()), "{o:?}");
+    assert!(
+        !o.info_reasons
+            .contains(&"merchant_truncated_suspect".to_string()),
+        "{o:?}"
+    );
 
     // 14-char merchant, but not bank-narration sourced: no flag.
     let o = parse_outcome(
@@ -302,7 +316,11 @@ fn short_narration_and_non_narration_merchants_do_not_flag_truncation() {
         1_700_000_000_000,
     );
     assert_eq!(o.kind, "debit", "{o:?}");
-    assert!(!o.info_reasons.contains(&"merchant_truncated_suspect".to_string()), "{o:?}");
+    assert!(
+        !o.info_reasons
+            .contains(&"merchant_truncated_suspect".to_string()),
+        "{o:?}"
+    );
 }
 
 // ---- C4c: Airtel pair completed (sender paths + flag + deferred pair) --
@@ -332,7 +350,10 @@ fn airtel_pair_sender_paths_flag_and_deferred_pair_insert() {
     assert_eq!(leg2.sender, "AD-AIRBIL-S");
     assert_eq!(leg2.payment.amount_paise, 93_151);
     assert!(!leg2.payment.is_income);
-    assert!(o.info_reasons.contains(&"direction_ambiguous".to_string()), "{o:?}");
+    assert!(
+        o.info_reasons.contains(&"direction_ambiguous".to_string()),
+        "{o:?}"
+    );
 
     // Pair hard-skip is deferred (C1): opposite refs/merchants mean
     // dedupe inserts the second leg today. Pinned so the deferred
@@ -381,7 +402,10 @@ fn failed_payment_then_reversed_amount_books_credit_not_expense() {
     )
     .expect("books");
     assert_eq!(p.amount_paise, 200_000);
-    assert!(p.is_income, "reversed-to-account must credit despite spend words");
+    assert!(
+        p.is_income,
+        "reversed-to-account must credit despite spend words"
+    );
 }
 
 #[test]
@@ -418,21 +442,16 @@ fn ffi_oversize_sender_is_rejected_not_booked() {
         "untrusted"
     );
     assert!(!kharcha_core::ffi::is_known_bank_sender(big_sender.clone()));
-    assert!(!kharcha_core::ffi::is_promotional_dlt_sender(big_sender.clone()));
+    assert!(!kharcha_core::ffi::is_promotional_dlt_sender(
+        big_sender.clone()
+    ));
     assert!(
-        kharcha_core::ffi::parse_capture(
-            body.to_string(),
-            big_sender.clone(),
-            1_700_000_000_000
-        )
-        .is_none()
+        kharcha_core::ffi::parse_capture(body.to_string(), big_sender.clone(), 1_700_000_000_000)
+            .is_none()
     );
     assert!(parse(body, &big_sender, 1_700_000_000_000).is_none());
-    let o = kharcha_core::ffi::parse_capture_outcome(
-        body.to_string(),
-        big_sender,
-        1_700_000_000_000,
-    );
+    let o =
+        kharcha_core::ffi::parse_capture_outcome(body.to_string(), big_sender, 1_700_000_000_000);
     assert_eq!(o.kind, "non_financial", "{o:?}");
     assert!(o.review_reasons.contains(&"oversize".to_string()), "{o:?}");
     assert!(o.payment.is_none());
@@ -454,11 +473,7 @@ fn ffi_oversize_text_exports_fail_closed() {
         ""
     );
     assert_eq!(
-        kharcha_core::ffi::encode_inbox_line(
-            big,
-            "text".to_string(),
-            "2026-01-01".to_string()
-        ),
+        kharcha_core::ffi::encode_inbox_line(big, "text".to_string(), "2026-01-01".to_string()),
         ""
     );
 }
@@ -581,9 +596,11 @@ fn messaging_promo_guard_is_case_insensitive_without_sender_lowercasing() {
     assert!(parse(body, "xtelegramx", 0).is_none());
 
     // Banking anchor (Ref present) bypasses the guard, any case.
-    let anchored =
-        "Rs 50 credited to your wallet. Avl BAL Rs 100. Ref 123456789012";
-    assert!(parse(anchored, "wHaTsApP", 0).is_some(), "anchored credit books");
+    let anchored = "Rs 50 credited to your wallet. Avl BAL Rs 100. Ref 123456789012";
+    assert!(
+        parse(anchored, "wHaTsApP", 0).is_some(),
+        "anchored credit books"
+    );
 
     // Non-messaging sender: guard never applies.
     assert!(parse(body, "AD-HDFCBK-S", 0).is_some());
