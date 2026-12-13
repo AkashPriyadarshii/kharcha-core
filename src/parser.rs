@@ -1385,6 +1385,60 @@ fn group(caps: &Captures<'_>, i: usize) -> Option<String> {
     caps.get(i).map(|m| m.as_str().to_string())
 }
 
+/// True when the text credits money TO a named merchant/biller instead of
+/// to the user's own account (v1.0.7 C1, scout F2): "credited to
+/// JioAutoPay", but not "credited to your account/wallet", "credited to
+/// A/c …", "credited to Credit Card …", or "credited to you".
+/// Refund/cashback/reversal wording vetoes the guard — genuine refunds
+/// credit the user even when worded merchant-side. Input is `lower`
+/// (already-lowercased message), so this is plain substring work.
+fn credited_to_non_account_target(lower: &str) -> bool {
+    if lower.contains("refund") || lower.contains("cashback") || lower.contains("revers") {
+        return false;
+    }
+    // Account-ish target tokens: any of these within the first few tokens
+    // after "to" means the money lands in the user's own account/wallet/card.
+    const ACCOUNT_TOKENS: &[&str] = &[
+        "a/c", "acct", "account", "wallet", "balance", "card", "credit", "savings", "current",
+        "bank", "you", "beneficiary",
+    ];
+    for kw in [
+        "credited to ",
+        "credited into ",
+        "credited in ",
+        "deposited to ",
+        "added to ",
+        "added in ",
+    ] {
+        for (idx, _) in lower.match_indices(kw) {
+            let after = &lower[idx + kw.len()..];
+            let mut rest = after.trim_start();
+            // "to your Paytm wallet" / "to the account": skip possessives.
+            loop {
+                match rest
+                    .strip_prefix("your ")
+                    .or_else(|| rest.strip_prefix("the "))
+                {
+                    Some(stripped) => rest = stripped.trim_start(),
+                    None => break,
+                }
+            }
+            let accountish = rest
+                .split(|c: char| !(c.is_ascii_alphanumeric() || c == '/'))
+                .filter(|t| !t.is_empty())
+                .take(4)
+                .any(|t| ACCOUNT_TOKENS.contains(&t))
+                // "Deposited to Axis Bank ••••4321": a bullet mask right
+                // after the target also marks the user's own account.
+                || rest.chars().take(40).any(|c| c == '•' || c == '●');
+            if !accountish && rest.chars().next().is_some_and(|c| c.is_ascii_alphanumeric()) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
 fn is_match(re: &Regex, text: &str) -> bool {
     re.is_match(text)
 }
@@ -2033,7 +2087,16 @@ pub(crate) fn parse_upi_notification_detailed(text: &str) -> Option<(ParsedPayme
         && !lower.contains("credited with")
         && !lower.contains("refund")
         && !lower.contains("cashback");
+    // "Rs 931.51 credited to JioAutoPay" (v1.0.7 C1): the money went TO a
+    // merchant/biller, not INTO the user's account. RECEIVE_RE hits
+    // "credited" and CREDITED_TO_ACCT_RE misses (no a/c|account|wallet
+    // target), so with no spend verb the `!has_spend` branch below booked
+    // phantom income. A non-account "credited to <name>" target is
+    // spend-side. Refund/cashback/reversal wording vetoes this guard:
+    // genuine refunds DO credit (to an account, or worded merchant-side).
+    let credited_to_biller = credited_to_non_account_target(&lower);
     let is_income = !is_biller_receipt
+        && !credited_to_biller
         && has_receive
         && (!has_spend
             || lower.contains("paid you")
