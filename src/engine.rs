@@ -79,6 +79,17 @@ pub fn parse(sms_body: &str, sender: &str, timestamp_ms: i64) -> Option<ParsedTr
     if sms_body.len() > MAX_BODY_BYTES || crate::dlt::is_promotional_sender(sender) {
         return None;
     }
+    // Booking authority (v1.0.7 C3): sender trust now gates booking, not
+    // just the `-P` suffix. Bank/commercial senders book per existing
+    // rules; a non-blank untrusted sender (personal number, purely
+    // numeric) never books here — body regexes cannot tell a phishing
+    // copy of a bank SMS from the real one. `outcome::parse_outcome`
+    // then routes it to the `financial_unparsed` queue path. A blank
+    // sender is the absent case and keeps existing rules (parity with
+    // the direct parser, which has no sender at all).
+    if !sender.trim().is_empty() && crate::dlt::sender_trust_class(sender) == "untrusted" {
+        return None;
+    }
     // Generic promo guard: WhatsApp/Telegram promo "50 credited to wallet/cashback"
     // without banking anchor. No merchant hardcode. Bank senders and UPI apps bypass.
     {

@@ -133,3 +133,52 @@ fn clean_debit_and_refund_carry_no_staged_signals() {
     assert_eq!(r.kind, "credit");
     assert!(!r.info_reasons.contains(&"reversal".to_string()), "{r:?}");
 }
+
+// ---- C3: booking-gate hardening (sender trust wired into booking) ------
+
+#[test]
+fn bank_and_commercial_and_absent_senders_book_per_existing_rules() {
+    let body = "INR 450.00 debited for SWIGGY. UPI Ref 123456789012";
+    for sender in ["AD-HDFCBK-S", "AD-BLUEKART-T", "com.example.pay"] {
+        let o = parse_outcome(body, sender, 1_700_000_000_000);
+        assert_eq!(o.kind, "debit", "sender {sender}");
+        assert!(o.payment.is_some(), "sender {sender}");
+    }
+    // Absent/blank sender: existing rules (direct-parser parity).
+    let o = parse_outcome(body, "", 1_700_000_000_000);
+    assert_eq!(o.kind, "debit");
+    assert!(o.payment.is_some());
+    assert!(parse(body, "", 1_700_000_000_000).is_some());
+}
+
+#[test]
+fn untrusted_personal_number_hdfc_copy_never_books() {
+    // Phishing copy: genuine-looking HDFC body from a personal number.
+    let body = "INR 450.00 debited for SWIGGY. UPI Ref 123456789012";
+    for sender in ["+919876543210", "9876543210", "+91 98765 43210", "56767"] {
+        assert_eq!(
+            kharcha_core::ffi::sender_trust_class(sender.to_string()),
+            "untrusted",
+            "sender {sender}"
+        );
+        assert!(
+            parse(body, sender, 1_700_000_000_000).is_none(),
+            "untrusted sender must never book: {sender}"
+        );
+        let o = parse_outcome(body, sender, 1_700_000_000_000);
+        assert_eq!(o.kind, "financial_unparsed", "sender {sender}: {o:?}");
+        assert!(o.payment.is_none(), "sender {sender}");
+    }
+}
+
+#[test]
+fn promo_sender_still_dropped_and_lookalike_dlt_is_commercial() {
+    let body = "INR 450.00 debited for SWIGGY. UPI Ref 123456789012";
+    let o = parse_outcome(body, "VM-PROMO-P", 1_700_000_000_000);
+    assert_eq!(o.kind, "non_financial");
+    assert!(o.review_reasons.contains(&"promotional_sender".to_string()));
+
+    // Lookalike header is commercial (not bank, not untrusted): books.
+    let o = parse_outcome(body, "AD-HDFCBKX-S", 1_700_000_000_000);
+    assert_eq!(o.kind, "debit", "{o:?}");
+}

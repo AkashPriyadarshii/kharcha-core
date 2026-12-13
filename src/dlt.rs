@@ -290,8 +290,11 @@ fn dlt_core(s: &str) -> &str {
 ///   not a service), purely numeric senders, and empty senders. Must never
 ///   auto-book.
 ///
-/// Classification only — enforcing it (suggest-only for untrusted) is the
-/// caller's job; `engine::parse` currently applies the `-P` gate alone.
+/// Enforced at booking in `engine::parse` (v1.0.7 C3): a non-blank
+/// `"untrusted"` sender never books (outcome routes it to
+/// `financial_unparsed`); bank/commercial — and a blank/absent sender,
+/// which keeps existing-parser parity — book per existing rules. This
+/// function's signature/return set is unchanged.
 pub fn sender_trust_class(sender: &str) -> &'static str {
     let s = sender.trim();
     if s.is_empty() || is_promotional_sender(s) {
