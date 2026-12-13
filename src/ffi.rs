@@ -79,6 +79,24 @@ pub fn parse_capture_outcome(
     crate::outcome::parse_outcome(&sms_body, &sender, timestamp_ms)
 }
 
+/// Batch structured outcomes (v1.0.7 C7, additive): same per-item
+/// semantics as `parse_capture_outcome` — closed kinds incl. `card_bill`,
+/// confidence, reason codes — in one call for drain loops. Count-capped
+/// like `parse_captures` (tail past `MAX_BATCH_ITEMS` is
+/// `non_financial`/`oversize`, order and length preserved).
+#[uniffi::export]
+pub fn parse_capture_outcomes(items: Vec<CaptureInput>) -> Vec<crate::outcome::ParseOutcome> {
+    let batch: Vec<(&str, &str, i64)> = items
+        .iter()
+        .map(|i| (i.body.as_str(), i.sender.as_str(), i.timestamp_ms))
+        .collect();
+    crate::outcome::parse_outcomes_batch(&batch)
+}
+
+// Deprecated (comment only, binding kept): `parse_captures` loses
+// kind/confidence — `Vec<Option<ParsedTransaction>>` cannot express
+// card_bill/upcoming/financial_unparsed — and has zero app callers.
+// Use `parse_capture_outcomes` for new drain code.
 #[uniffi::export]
 pub fn parse_captures(items: Vec<CaptureInput>) -> Vec<Option<ParsedTransaction>> {
     // Route through engine::parse_batch, not a bare map (audit): the batch

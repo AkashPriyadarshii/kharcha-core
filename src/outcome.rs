@@ -226,3 +226,23 @@ pub fn parse_outcome(sms_body: &str, sender: &str, timestamp_ms: i64) -> ParseOu
     }
     bare("non_financial", 1.0, vec!["non_financial"])
 }
+
+/// Batch drain for structured outcomes (v1.0.7 C7): one call, order kept,
+/// kinds (incl. `card_bill`) preserved per item — unlike the legacy
+/// `engine::parse_batch`, whose `Option<ParsedTransaction>` cannot express
+/// them. Caps mirror `engine::parse_batch`: items past
+/// `MAX_BATCH_ITEMS` come back as `non_financial`/`oversize` (length
+/// preserved, documented) without being parsed.
+pub fn parse_outcomes_batch(items: &[(&str, &str, i64)]) -> Vec<ParseOutcome> {
+    items
+        .iter()
+        .take(crate::engine::MAX_BATCH_ITEMS)
+        .map(|(body, sender, ts)| parse_outcome(body, sender, *ts))
+        .chain(
+            items
+                .iter()
+                .skip(crate::engine::MAX_BATCH_ITEMS)
+                .map(|_| bare("non_financial", 1.0, vec!["oversize"])),
+        )
+        .collect()
+}

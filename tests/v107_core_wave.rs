@@ -589,6 +589,108 @@ fn messaging_promo_guard_is_case_insensitive_without_sender_lowercasing() {
     assert!(parse(body, "AD-HDFCBK-S", 0).is_some());
 }
 
+// ---- C7: batch outcomes FFI (kinds preserved, incl. card_bill) ---------
+
+#[test]
+fn batch_outcomes_preserve_kinds_incl_card_bill() {
+    let ts = 1_700_000_000_000;
+    let items = vec![
+        kharcha_core::ffi::CaptureInput {
+            body: "₹450 paid to Swiggy using UPI. UPI Ref 123456789012".to_string(),
+            sender: "AD-HDFCBK-T".to_string(),
+            timestamp_ms: ts,
+        },
+        kharcha_core::ffi::CaptureInput {
+            body: "INR 5,000 credited to A/c XX1234 via IMPS from SALARY. UPI Ref 123456789012"
+                .to_string(),
+            sender: "AD-HDFCBK-T".to_string(),
+            timestamp_ms: ts,
+        },
+        kharcha_core::ffi::CaptureInput {
+            body: "Your Credit Card bill of INR 12,500.00 is generated. Due date: 15-SEP-26."
+                .to_string(),
+            sender: "AD-HDFCBK-T".to_string(),
+            timestamp_ms: ts,
+        },
+        kharcha_core::ffi::CaptureInput {
+            body: "Refund of Rs 250 shall be credited to your account in 2 days. Ref 123456789012"
+                .to_string(),
+            sender: "AD-HDFCBK-T".to_string(),
+            timestamp_ms: ts,
+        },
+        kharcha_core::ffi::CaptureInput {
+            body: "just saying hi".to_string(),
+            sender: "AD-HDFCBK-T".to_string(),
+            timestamp_ms: ts,
+        },
+    ];
+    let out = kharcha_core::ffi::parse_capture_outcomes(items.clone());
+    assert_eq!(out.len(), 5);
+    let kinds: Vec<&str> = out.iter().map(|o| o.kind.as_str()).collect();
+    assert_eq!(
+        kinds,
+        ["debit", "credit", "card_bill", "upcoming", "non_financial"]
+    );
+    let bill = out[2].card_bill.as_ref().expect("card bill extract");
+    assert_eq!(bill.total_due_paise, Some(1_250_000));
+    // Per-item parity with the single-item export.
+    for (item, got) in items.iter().zip(&out) {
+        let single = kharcha_core::ffi::parse_capture_outcome(
+            item.body.clone(),
+            item.sender.clone(),
+            item.timestamp_ms,
+        );
+        assert_eq!(*got, single, "body: {}", item.body);
+    }
+}
+
+#[test]
+fn batch_outcomes_oversize_item_does_not_poison_neighbours() {
+    let ts = 1_700_000_000_000;
+    let items = vec![
+        kharcha_core::ffi::CaptureInput {
+            body: "₹450 paid to Swiggy using UPI".to_string(),
+            sender: "AD-HDFCBK-T".to_string(),
+            timestamp_ms: ts,
+        },
+        kharcha_core::ffi::CaptureInput {
+            body: "x".repeat(16 * 1024 + 1),
+            sender: "AD-HDFCBK-T".to_string(),
+            timestamp_ms: ts,
+        },
+        kharcha_core::ffi::CaptureInput {
+            body: "₹250 paid to Zomato using UPI".to_string(),
+            sender: "AD-HDFCBK-T".to_string(),
+            timestamp_ms: ts,
+        },
+    ];
+    let out = kharcha_core::ffi::parse_capture_outcomes(items);
+    assert_eq!(out[0].kind, "debit");
+    assert_eq!(out[1].kind, "non_financial");
+    assert!(out[1].review_reasons.contains(&"oversize".to_string()));
+    assert_eq!(out[2].kind, "debit");
+}
+
+#[test]
+fn batch_outcomes_count_cap_tail_is_oversize_length_preserved() {
+    let ts = 1_700_000_000_000;
+    let mut items = vec![kharcha_core::ffi::CaptureInput {
+        body: "₹450 paid to Swiggy using UPI".to_string(),
+        sender: "AD-HDFCBK-T".to_string(),
+        timestamp_ms: ts,
+    }];
+    items.extend((0..10_000).map(|_| kharcha_core::ffi::CaptureInput {
+        body: String::new(),
+        sender: "AD-HDFCBK-T".to_string(),
+        timestamp_ms: ts,
+    }));
+    let out = kharcha_core::ffi::parse_capture_outcomes(items);
+    assert_eq!(out.len(), 10_001);
+    assert_eq!(out[0].kind, "debit");
+    assert_eq!(out[10_000].kind, "non_financial");
+    assert!(out[10_000].review_reasons.contains(&"oversize".to_string()));
+}
+
 #[test]
 fn promo_mentioning_reversed_does_not_book_credit() {
     for sms in [
