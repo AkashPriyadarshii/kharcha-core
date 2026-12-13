@@ -42,7 +42,8 @@ pub struct ParseOutcome {
     /// `non_financial`, `oversize`, `promotional_sender`).
     pub review_reasons: Vec<String>,
     /// Informational codes with no confidence deduction and no review
-    /// flag: `bounce_charge_only`, `secret_context`.
+    /// flag: `bounce_charge_only`, `secret_context`, `direction_ambiguous`,
+    /// `reversal` (staged signals, v1.0.7: measured before any review gate).
     pub info_reasons: Vec<String>,
     pub evidence_snippet: Option<String>,
 }
@@ -145,6 +146,12 @@ pub fn parse_outcome(sms_body: &str, sender: &str, timestamp_ms: i64) -> ParseOu
         }
         if signals.emi_bounce_charge {
             info_reasons.push("bounce_charge_only".to_string());
+        }
+        if signals.direction_ambiguous {
+            info_reasons.push("direction_ambiguous".to_string());
+        }
+        if signals.reversal_wording {
+            info_reasons.push("reversal".to_string());
         }
         let (snippet, secret_context) = evidence_snippet(sms_body);
         if secret_context {

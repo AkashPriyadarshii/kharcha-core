@@ -78,3 +78,58 @@ fn credited_to_biller_with_payment_word_is_not_income() {
     assert_eq!(p.amount_paise, 49_900);
     assert!(!p.is_income);
 }
+
+// ---- C2: staged signals (info-only, no new kind, compat invariant) -----
+
+#[test]
+fn reversal_completed_credit_carries_reversal_info_reason() {
+    let o = parse_outcome(
+        "Rs 5000 reversed to your account. Ref 123456789012",
+        "AD-HDFCBK-T",
+        1_700_000_000_000,
+    );
+    assert_eq!(o.kind, "credit");
+    assert!(o.info_reasons.contains(&"reversal".to_string()), "{o:?}");
+    assert!(!o.review_reasons.contains(&"reversal".to_string()));
+    // Compat invariant: info codes never feed needsReview.
+    let p = o.payment.as_ref().expect("booked");
+    let compat = o.confidence < 0.85 || !o.review_reasons.is_empty();
+    assert_eq!(compat, p.payment.needs_review, "{o:?}");
+}
+
+#[test]
+fn direction_ambiguous_info_when_receive_and_spend_verbs_coexist() {
+    // "payment … is received …": both verb families present, resolved by
+    // the biller-receipt override. Signal is staged as info (no deduction).
+    let o = parse_outcome(
+        "Dear Customer, payment of Rs. 931.51 is received for Airtel 9876543210. Download the payment receipt: https://airtel.in/r",
+        "AD-AIRBIL-S",
+        1_700_000_000_000,
+    );
+    assert_eq!(o.kind, "debit");
+    assert!(
+        o.info_reasons.contains(&"direction_ambiguous".to_string()),
+        "{o:?}"
+    );
+}
+
+#[test]
+fn clean_debit_and_refund_carry_no_staged_signals() {
+    let o = parse_outcome(
+        "₹450 paid to Swiggy using UPI. UPI Ref 123456789012",
+        "AD-HDFCBK-T",
+        1_700_000_000_000,
+    );
+    assert_eq!(o.kind, "debit");
+    assert!(!o.info_reasons.contains(&"direction_ambiguous".to_string()));
+    assert!(!o.info_reasons.contains(&"reversal".to_string()));
+
+    // Refund wording is not reversal wording.
+    let r = parse_outcome(
+        "Rs 250 refunded to your account. Ref 123456789012",
+        "AD-HDFCBK-T",
+        1_700_000_000_000,
+    );
+    assert_eq!(r.kind, "credit");
+    assert!(!r.info_reasons.contains(&"reversal".to_string()), "{r:?}");
+}

@@ -54,6 +54,14 @@ pub(crate) struct ParseSignals {
     pub fallback_merchant: bool,
     /// EMI-bounce path: only the separately debited bounce charge booked.
     pub emi_bounce_charge: bool,
+    /// Both verb families present (receive + spend); direction was
+    /// resolved by override priority, not by a single verb. Staged
+    /// info-only in v1.0.7 (no confidence deduction, no `needs_review`
+    /// change) so frequency can be measured before any review gate.
+    pub direction_ambiguous: bool,
+    /// `reversed`/`reversal` wording in a completed money-in. Staged
+    /// info-only (`reversal` info_reason); no new outcome kind.
+    pub reversal_wording: bool,
 }
 
 macro_rules! static_re {
@@ -2482,6 +2490,8 @@ pub(crate) fn parse_upi_notification_detailed(text: &str) -> Option<(ParsedPayme
             contextual_amount: used_contextual_amount,
             fallback_merchant: used_fallback_merchant,
             emi_bounce_charge,
+            direction_ambiguous: has_receive && has_spend,
+            reversal_wording: lower.contains("reversed") || lower.contains("reversal"),
         },
     ))
 }
