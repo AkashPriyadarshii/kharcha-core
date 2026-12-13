@@ -756,6 +756,28 @@ pub fn is_non_transaction(text: &str) -> bool {
     if is_emi_failed_charge {
         return false;
     }
+    // C4: a failed attempt followed by a COMPLETED reversal to the user's
+    // own account is real money-in (the reversal leg), not a failed
+    // transaction. Requires a failure word, an unnegated/unprospected
+    // `reversed`/`reversal`, and an own-account target — promo copy
+    // ("cashback reversed to your wallet. Claim now") has neither the
+    // failure word nor (usually) the account target, and stays gated.
+    let has_failed_word = [
+        "failed",
+        "declined",
+        "unsuccessful",
+        "cancelled",
+        "canceled",
+        "aborted",
+        "rejected",
+    ]
+    .iter()
+    .any(|w| tokens.contains(w));
+    let has_completed_reversal = has_completed_word(&lc, &["reversed", "reversal"])
+        && (lc.contains("to your account") || lc.contains("to your a/c"));
+    if has_failed_word && has_completed_reversal {
+        return false;
+    }
     if has_hold_state(&lc) && !has_settled_verb(&lc) {
         return true;
     }

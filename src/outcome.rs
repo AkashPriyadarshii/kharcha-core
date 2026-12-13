@@ -43,7 +43,8 @@ pub struct ParseOutcome {
     pub review_reasons: Vec<String>,
     /// Informational codes with no confidence deduction and no review
     /// flag: `bounce_charge_only`, `secret_context`, `direction_ambiguous`,
-    /// `reversal` (staged signals, v1.0.7: measured before any review gate).
+    /// `reversal`, `merchant_truncated_suspect`, `balance_fragment_suspect`
+    /// (staged signals, v1.0.7: measured before any review gate).
     pub info_reasons: Vec<String>,
     pub evidence_snippet: Option<String>,
 }
@@ -152,6 +153,18 @@ pub fn parse_outcome(sms_body: &str, sender: &str, timestamp_ms: i64) -> ParseOu
         }
         if signals.reversal_wording {
             info_reasons.push("reversal".to_string());
+        }
+        if signals.merchant_truncated_suspect {
+            info_reasons.push("merchant_truncated_suspect".to_string());
+        }
+        // BOB fragment shape (C4): a tiny balance (< Rs 10) booked beside
+        // a tiny amount (<= Rs 1) is suspected balance-fragment capture.
+        // A genuine Rs 1 credit with a real balance never trips this.
+        if let Some(balance) = p.balance_paise
+            && balance < 1000
+            && p.amount_paise <= 100
+        {
+            info_reasons.push("balance_fragment_suspect".to_string());
         }
         let (snippet, secret_context) = evidence_snippet(sms_body);
         if secret_context {

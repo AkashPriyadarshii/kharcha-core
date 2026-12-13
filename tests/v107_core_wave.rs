@@ -182,3 +182,243 @@ fn promo_sender_still_dropped_and_lookalike_dlt_is_commercial() {
     let o = parse_outcome(body, "AD-HDFCBKX-S", 1_700_000_000_000);
     assert_eq!(o.kind, "debit", "{o:?}");
 }
+
+// ---- C4a: BOB balance-fragment-as-amount shapes (reconstructions) ------
+
+#[test]
+fn bob_balance_as_on_date_fragment_is_not_the_amount() {
+    let p = parse_upi_notification(
+        "Balance as on date Rs 1.36. Rs 430.00 credited to A/c XX7821 from SALARY. Ref 123456789012",
+    )
+    .expect("books");
+    assert_eq!(p.amount_paise, 43_000);
+    assert_eq!(p.balance_paise, Some(136));
+    assert!(p.is_income);
+}
+
+#[test]
+fn bob_closing_balance_as_on_date_is_not_the_amount() {
+    let p = parse_upi_notification(
+        "Your closing balance as on 18-Sep-26 is Rs 19,400.00. Rs 430.00 debited from A/c XX7821 to ZEPTO. Ref 123456789012",
+    )
+    .expect("books");
+    assert_eq!(p.amount_paise, 43_000);
+    assert_eq!(p.balance_paise, Some(1_940_000));
+    assert!(!p.is_income);
+}
+
+#[test]
+fn bob_parenthesised_balance_is_not_the_amount() {
+    let p = parse_upi_notification(
+        "Bal (INR 19,400.00). Rs 430.00 debited from A/c XX7821 to ZEPTO. Ref 123456789012",
+    )
+    .expect("books");
+    assert_eq!(p.amount_paise, 43_000);
+    assert_eq!(p.balance_paise, Some(1_940_000));
+    assert!(!p.is_income);
+}
+
+#[test]
+fn bob_tiny_credit_with_fragment_balance_flags_suspect() {
+    // The observed ledger shape: Rs1.00 income, balance 136 paise.
+    let body =
+        "INR 1.00 credited to A/c XX7821 from SALARY. Avl Bal: Rs 1.36. Ref 123456789012";
+    let p = parse_upi_notification(body).expect("books");
+    assert_eq!(p.amount_paise, 100);
+    assert_eq!(p.balance_paise, Some(136));
+    assert!(p.is_income);
+    let o = parse_outcome(body, "AD-BOBTXN-S", 1_700_000_000_000);
+    assert!(
+        o.info_reasons.contains(&"balance_fragment_suspect".to_string()),
+        "{o:?}"
+    );
+}
+
+#[test]
+fn bob_tiny_credit_with_real_large_balance_books_without_suspect() {
+    // Negative case: genuine Rs1 test credit, real balance. Must book
+    // and must NOT raise the fragment suspect.
+    let body = "Your A/c XX7821 is credited by Rs 1/-. Bal: Rs 1,36,500.00. Ref 123456789012";
+    let p = parse_upi_notification(body).expect("books");
+    assert_eq!(p.amount_paise, 100);
+    assert_eq!(p.balance_paise, Some(13_650_000));
+    assert!(p.is_income);
+    let o = parse_outcome(body, "AD-BOBTXN-S", 1_700_000_000_000);
+    assert_eq!(o.kind, "credit");
+    assert!(!o.info_reasons.contains(&"balance_fragment_suspect".to_string()));
+}
+
+#[test]
+fn bob_balance_available_prefix_is_not_the_amount() {
+    let p = parse_upi_notification(
+        "Available balance is 136.00 only. Rs 430.00 credited to A/c XX7821 from SALARY. Ref 123456789012",
+    )
+    .expect("books");
+    assert_eq!(p.amount_paise, 43_000);
+    assert_eq!(p.balance_paise, Some(13_600));
+    assert!(p.is_income);
+}
+
+// ---- C4b: Bihar merchant-truncation signal (bank narration only) -------
+
+#[test]
+fn bihar_truncated_narration_merchant_flags_suspect() {
+    for merchant in ["Bihar School Exa", "Bihar School Ex", "Bihar School E", "Bihar School"] {
+        let body = format!(
+            "A/c XX7821 debited for INR 430.00 on 18-Sep-26 by UPI/426190283719/{merchant}. Ref 123456789012"
+        );
+        let o = parse_outcome(&body, "AD-BOBTXN-S", 1_700_000_000_000);
+        assert_eq!(o.kind, "debit", "{merchant}: {o:?}");
+        assert!(
+            o.info_reasons.contains(&"merchant_truncated_suspect".to_string()),
+            "{merchant}: {o:?}"
+        );
+    }
+}
+
+#[test]
+fn short_narration_and_non_narration_merchants_do_not_flag_truncation() {
+    // Genuine short narration merchant (6 chars): below the suspect band.
+    let o = parse_outcome(
+        "A/c XX7821 debited for INR 430.00 on 18-Sep-26 by UPI/426190283719/SWIGGY. Ref 123456789012",
+        "AD-BOBTXN-S",
+        1_700_000_000_000,
+    );
+    assert_eq!(o.kind, "debit", "{o:?}");
+    assert!(!o.info_reasons.contains(&"merchant_truncated_suspect".to_string()));
+
+    // 11-char narration merchant: below the band.
+    let o = parse_outcome(
+        "A/c XX7821 debited for INR 430.00 on 18-Sep-26 by UPI/426190283719/Bihar Schoo. Ref 123456789012",
+        "AD-BOBTXN-S",
+        1_700_000_000_000,
+    );
+    assert!(!o.info_reasons.contains(&"merchant_truncated_suspect".to_string()), "{o:?}");
+
+    // 14-char merchant, but not bank-narration sourced: no flag.
+    let o = parse_outcome(
+        "₹450 paid to NorthPeak Mart using UPI. Ref 123456789012",
+        "AD-HDFCBK-T",
+        1_700_000_000_000,
+    );
+    assert_eq!(o.kind, "debit", "{o:?}");
+    assert!(!o.info_reasons.contains(&"merchant_truncated_suspect".to_string()), "{o:?}");
+}
+
+// ---- C4c: Airtel pair completed (sender paths + flag + deferred pair) --
+
+#[test]
+fn airtel_pair_sender_paths_flag_and_deferred_pair_insert() {
+    let ts = 1_700_000_000_000;
+    // Leg 1: debit SMS on the Airtel sender header.
+    let leg1 = parse(
+        "Rs 931.51 debited from A/c XX4321 towards Airtel DTH recharge. Ref 111122223333",
+        "AD-AIRTEL-S",
+        ts,
+    )
+    .expect("debit leg books");
+    assert_eq!(leg1.payment.amount_paise, 93_151);
+    assert!(!leg1.payment.is_income);
+
+    // Leg 2: biller receipt on its own sender header (single-message test
+    // existed in cr_round2_gaps; sender path + flag completed here).
+    let o = parse_outcome(
+        "Dear Customer, payment of Rs. 931.51 is received for Airtel 9876543210. Download the payment receipt: https://airtel.in/r",
+        "AD-AIRBIL-S",
+        ts,
+    );
+    assert_eq!(o.kind, "debit", "{o:?}");
+    let leg2 = o.payment.clone().expect("receipt leg books as expense");
+    assert_eq!(leg2.sender, "AD-AIRBIL-S");
+    assert_eq!(leg2.payment.amount_paise, 93_151);
+    assert!(!leg2.payment.is_income);
+    assert!(o.info_reasons.contains(&"direction_ambiguous".to_string()), "{o:?}");
+
+    // Pair hard-skip is deferred (C1): opposite refs/merchants mean
+    // dedupe inserts the second leg today. Pinned so the deferred
+    // discriminator work has an explicit behaviour to change.
+    let existing = vec![kharcha_core::ExistingRow {
+        upi_ref: leg1.payment.upi_ref.clone(),
+        amount_paise: leg1.payment.amount_paise,
+        is_income: leg1.payment.is_income,
+        txn_ms: leg1.timestamp_ms,
+        is_deleted: false,
+        content_hash: Some(leg1.content_hash),
+    }];
+    assert_eq!(
+        kharcha_core::decide_capture(
+            leg2.payment.upi_ref.as_deref(),
+            leg2.payment.amount_paise,
+            leg2.payment.is_income,
+            leg2.timestamp_ms,
+            Some(leg2.content_hash),
+            &existing,
+        ),
+        kharcha_core::CaptureDecision::Insert
+    );
+}
+
+// ---- C4d: failed-vs-reversed expansion ---------------------------------
+
+#[test]
+fn atm_failure_then_reversal_books_credit_with_reversal_info() {
+    let o = parse_outcome(
+        "Rs 5,000 withdrawn at ATM failed. Rs 5,000 reversed to your A/c XX1234. Ref 123456789012",
+        "AD-HDFCBK-T",
+        1_700_000_000_000,
+    );
+    assert_eq!(o.kind, "credit", "{o:?}");
+    let p = o.payment.as_ref().expect("books");
+    assert_eq!(p.payment.amount_paise, 500_000);
+    assert!(p.payment.is_income);
+    assert!(o.info_reasons.contains(&"reversal".to_string()), "{o:?}");
+}
+
+#[test]
+fn failed_payment_then_reversed_amount_books_credit_not_expense() {
+    let p = parse_upi_notification(
+        "Payment of Rs 2,000 failed due to network issue. Rs 2,000 reversed to your account. Ref 123456789012",
+    )
+    .expect("books");
+    assert_eq!(p.amount_paise, 200_000);
+    assert!(p.is_income, "reversed-to-account must credit despite spend words");
+}
+
+#[test]
+fn partial_reversal_books_its_own_credit_amount() {
+    // Pair-cancel is deferred: a partial reversal books as its own
+    // credit for the reversed amount, never the original debit amount.
+    let p = parse_upi_notification(
+        "Partial reversal: Rs 2,000 reversed to your A/c XX1234 against Rs 5,000 debit. Ref 123456789012",
+    )
+    .expect("books");
+    assert_eq!(p.amount_paise, 200_000);
+    assert!(p.is_income);
+}
+
+#[test]
+fn neft_reversal_credited_books_income_with_reversal_info() {
+    let o = parse_outcome(
+        "NEFT reversal: Rs 7,500 credited to A/c XX7788. Ref 123456789012",
+        "AD-HDFCBK-T",
+        1_700_000_000_000,
+    );
+    assert_eq!(o.kind, "credit", "{o:?}");
+    assert!(o.info_reasons.contains(&"reversal".to_string()), "{o:?}");
+}
+
+#[test]
+fn promo_mentioning_reversed_does_not_book_credit() {
+    for sms in [
+        "Congratulations! Rs 1,000 cashback reversed to your wallet. Claim now.",
+        // Declined + merely prospective reversal: no money has moved.
+        "Transaction declined. Rs 1,000 will be reversed to your card. Try again.",
+    ] {
+        assert!(
+            parse_upi_notification(sms).is_none(),
+            "promo must not book: {sms}"
+        );
+        let o = parse_outcome(sms, "VM-PROMO-P", 1_700_000_000_000);
+        assert!(o.payment.is_none(), "promo must not book: {sms}: {o:?}");
+    }
+}
