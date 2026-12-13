@@ -568,6 +568,27 @@ fn ffi_oversize_vec_exports_fail_closed() {
     assert!(out[10_000].is_none());
 }
 
+// ---- C6: lazy lowercase guard (behavior-identical characterization) ----
+
+#[test]
+fn messaging_promo_guard_is_case_insensitive_without_sender_lowercasing() {
+    // Promo guard fires for mixed/upper case sender + body (direct parser
+    // books the same body, so the engine guard is what rejects it).
+    let body = "RS 50 CREDITED TO YOUR WALLET FROM BIGBASKET";
+    assert!(parse_upi_notification(body).is_some());
+    assert!(parse(body, "WhAtSaPp", 0).is_none());
+    assert!(parse(body, "WHATSAPP", 0).is_none());
+    assert!(parse(body, "xtelegramx", 0).is_none());
+
+    // Banking anchor (Ref present) bypasses the guard, any case.
+    let anchored =
+        "Rs 50 credited to your wallet. Avl BAL Rs 100. Ref 123456789012";
+    assert!(parse(anchored, "wHaTsApP", 0).is_some(), "anchored credit books");
+
+    // Non-messaging sender: guard never applies.
+    assert!(parse(body, "AD-HDFCBK-S", 0).is_some());
+}
+
 #[test]
 fn promo_mentioning_reversed_does_not_book_credit() {
     for sms in [

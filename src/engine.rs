@@ -74,6 +74,22 @@ pub fn resolve_bank_from_sender(sender: &str) -> Option<&'static str> {
     }
 }
 
+/// ASCII-case-insensitive substring check without allocating a lowercased
+/// copy. `needle` must be non-empty ASCII (all call sites pass literals);
+/// empty needle is defined as contained so `windows(0)` never runs.
+fn contains_ascii_ci(haystack: &str, needle: &str) -> bool {
+    if needle.is_empty() {
+        return true;
+    }
+    if needle.len() > haystack.len() {
+        return false;
+    }
+    haystack
+        .as_bytes()
+        .windows(needle.len())
+        .any(|w| w.eq_ignore_ascii_case(needle.as_bytes()))
+}
+
 /// Sender-aware parse. Today every sender routes to the generic backend.
 pub fn parse(sms_body: &str, sender: &str, timestamp_ms: i64) -> Option<ParsedTransaction> {
     // C5: sender joins the body under the same 16 KB cap — an oversize
@@ -97,22 +113,24 @@ pub fn parse(sms_body: &str, sender: &str, timestamp_ms: i64) -> Option<ParsedTr
     }
     // Generic promo guard: WhatsApp/Telegram promo "50 credited to wallet/cashback"
     // without banking anchor. No merchant hardcode. Bank senders and UPI apps bypass.
+    // C6: ASCII case-insensitive scans only — no full-body/sender lowercase
+    // allocation on this path (non-messaging senders never even scan the
+    // body). Needles are ASCII, and ASCII bytes never occur inside a
+    // multibyte UTF-8 sequence, so byte windows are boundary-safe.
     {
-        let lc = sms_body.to_lowercase();
-        let sender_lc = sender.to_lowercase();
-        let is_messaging_sender = sender_lc.contains("whatsapp") || sender_lc.contains("telegram");
-        let looks_credited = lc.contains("credited");
-        let has_promo = lc.contains("wallet")
-            || lc.contains("cashback")
-            || lc.contains("reward")
-            || lc.contains("supercoin")
-            || lc.contains("voucher");
-        if is_messaging_sender && looks_credited && has_promo {
+        let is_messaging_sender =
+            contains_ascii_ci(sender, "whatsapp") || contains_ascii_ci(sender, "telegram");
+        if is_messaging_sender
+            && contains_ascii_ci(sms_body, "credited")
+            && ["wallet", "cashback", "reward", "supercoin", "voucher"]
+                .iter()
+                .any(|w| contains_ascii_ci(sms_body, w))
+        {
             let has_anchor = sms_body.contains("UPI")
                 || sms_body.contains("UTR")
                 || sms_body.contains("Ref")
-                || lc.contains("a/c")
-                || lc.contains("bal");
+                || contains_ascii_ci(sms_body, "a/c")
+                || contains_ascii_ci(sms_body, "bal");
             if !has_anchor {
                 return None;
             }
@@ -217,6 +235,18 @@ mod tests {
         assert_ne!(a.content_hash, c.content_hash);
         // Spam → None, same as the bare parser.
         assert!(parse("OTP is 123456. Do not share.", "hdfcbk", 1000).is_none());
+    }
+
+    #[test]
+    fn contains_ascii_ci_edges() {
+        assert!(contains_ascii_ci("WhAtSaPp", "whatsapp"));
+        assert!(contains_ascii_ci("₹500 CREDITED to wallet", "credited"));
+        assert!(!contains_ascii_ci("₹500 debited", "credited"));
+        assert!(!contains_ascii_ci("", "credited"));
+        assert!(!contains_ascii_ci("hi", "credited"));
+        assert!(contains_ascii_ci("anything", ""));
+        // ASCII needle after multibyte prefix stays boundary-safe.
+        assert!(contains_ascii_ci("😀BAL😀", "bal"));
     }
 
     #[test]
