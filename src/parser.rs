@@ -1446,14 +1446,11 @@ fn credited_to_non_account_target(lower: &str) -> bool {
             let after = &lower[idx + kw.len()..];
             let mut rest = after.trim_start();
             // "to your Paytm wallet" / "to the account": skip possessives.
-            loop {
-                match rest
-                    .strip_prefix("your ")
-                    .or_else(|| rest.strip_prefix("the "))
-                {
-                    Some(stripped) => rest = stripped.trim_start(),
-                    None => break,
-                }
+            while let Some(stripped) = rest
+                .strip_prefix("your ")
+                .or_else(|| rest.strip_prefix("the "))
+            {
+                rest = stripped.trim_start();
             }
             let accountish = rest
                 .split(|c: char| !(c.is_ascii_alphanumeric() || c == '/'))
