@@ -12,6 +12,9 @@ fn base_tx() -> RuleTx {
         payment_method: "UPI".into(),
         sender: "AD-HDFCBK-S".into(),
         note: Some("Lunch order".into()),
+        category: "Food & Dining".into(),
+        bank: Some("  HDFC Bank  ".into()),
+        mask: Some("XX1234".into()),
     }
 }
 
@@ -396,4 +399,157 @@ fn builtin_smart_rules_has_b1_to_b10_stable_ids() {
         assert!(r.category.is_some());
         assert!(r.priority > 0);
     }
+}
+
+#[test]
+fn category_bank_and_mask_matching() {
+    let tx = base_tx();
+
+    // Category: Eq, Neq, Contains, StartsWith (case-insensitive + trimmed)
+    for (id, op, val, expect_match) in [
+        ("cat_eq", RuleOp::Eq, "  food & dining ", true),
+        ("cat_neq", RuleOp::Neq, "shopping", true),
+        ("cat_neq_same", RuleOp::Neq, "FOOD & DINING", false),
+        ("cat_contains", RuleOp::Contains, "dining", true),
+        ("cat_starts", RuleOp::StartsWith, "food", true),
+    ] {
+        let r = rule(
+            id,
+            1,
+            100,
+            vec![cond(
+                RuleField::Category,
+                op,
+                RuleValue::Text { value: val.into() },
+            )],
+        );
+        assert_eq!(
+            evaluate_user_rules(&[r], &tx).is_some(),
+            expect_match,
+            "{id}"
+        );
+    }
+
+    // Bank: Eq, Neq, Contains, StartsWith (case-insensitive + trimmed)
+    for (id, op, val, expect_match) in [
+        ("bank_eq", RuleOp::Eq, "hdfc bank", true),
+        ("bank_neq", RuleOp::Neq, "icici", true),
+        ("bank_contains", RuleOp::Contains, "HDFC", true),
+        ("bank_starts", RuleOp::StartsWith, "hdfc", true),
+    ] {
+        let r = rule(
+            id,
+            1,
+            100,
+            vec![cond(
+                RuleField::Bank,
+                op,
+                RuleValue::Text { value: val.into() },
+            )],
+        );
+        assert_eq!(
+            evaluate_user_rules(&[r], &tx).is_some(),
+            expect_match,
+            "{id}"
+        );
+    }
+
+    // Mask: Eq, Neq, Contains, StartsWith (case-insensitive + trimmed)
+    for (id, op, val, expect_match) in [
+        ("mask_eq", RuleOp::Eq, "xx1234", true),
+        ("mask_neq", RuleOp::Neq, "xx9999", true),
+        ("mask_contains", RuleOp::Contains, "1234", true),
+        ("mask_starts", RuleOp::StartsWith, "XX", true),
+    ] {
+        let r = rule(
+            id,
+            1,
+            100,
+            vec![cond(
+                RuleField::Mask,
+                op,
+                RuleValue::Text { value: val.into() },
+            )],
+        );
+        assert_eq!(
+            evaluate_user_rules(&[r], &tx).is_some(),
+            expect_match,
+            "{id}"
+        );
+    }
+}
+
+#[test]
+fn none_bank_and_mask_never_match_non_empty_predicates() {
+    let mut tx = base_tx();
+    tx.bank = None;
+    tx.mask = None;
+
+    for field in [RuleField::Bank, RuleField::Mask] {
+        for op in [
+            RuleOp::Eq,
+            RuleOp::Neq,
+            RuleOp::Contains,
+            RuleOp::StartsWith,
+        ] {
+            let r = rule(
+                "none_neg",
+                1,
+                100,
+                vec![cond(
+                    field,
+                    op,
+                    RuleValue::Text {
+                        value: "HDFC".into(),
+                    },
+                )],
+            );
+            assert!(
+                evaluate_user_rules(&[r], &tx).is_none(),
+                "{field:?} with {op:?} should not match None"
+            );
+        }
+    }
+}
+
+#[test]
+fn category_bank_mask_reject_invalid_ops_and_values() {
+    let tx = base_tx();
+    let invalid_rules = vec![
+        rule(
+            "cat_gt",
+            1,
+            100,
+            vec![cond(
+                RuleField::Category,
+                RuleOp::Gt,
+                RuleValue::Text {
+                    value: "Food".into(),
+                },
+            )],
+        ),
+        rule(
+            "bank_paise",
+            1,
+            100,
+            vec![cond(
+                RuleField::Bank,
+                RuleOp::Eq,
+                RuleValue::Paise { value: 100 },
+            )],
+        ),
+        rule(
+            "mask_blank",
+            1,
+            100,
+            vec![cond(
+                RuleField::Mask,
+                RuleOp::Eq,
+                RuleValue::Text {
+                    value: "   ".into(),
+                },
+            )],
+        ),
+    ];
+    assert!(evaluate_user_rules(&invalid_rules, &tx).is_none());
 }
