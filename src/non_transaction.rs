@@ -90,7 +90,7 @@ fn non_bill_pattern() -> &'static Regex {
             r#"sms alerts? will be sent|"#,
             r#"to avoid charges|avoid penalty|maintain (?:minimum|average) (?:monthly )?balance|"#,
             r#"spend summary|monthly spend summary|weekly spend summary|total spent this (?:month|week|year)|you have spent (?:[^.\r\n]|\.[0-9]){0,60} this (?:month|week|year)|"#,
-            r#"paid too much|coupon worth|"#,
+            r#"paid too much|coupon worth|cash points|welcome bonus|welcome cash|can be credited|recharged|"#,
             r#"cheque (?:[^\r\n]){0,80} returned unpaid|"#,
             r#"not processed as bill already paid|auto[- ]?debit (?:[^\r\n]){0,60} not processed|"#,
             r#"logged in from|login alert|device registered|pin reset|linked successfully"#,

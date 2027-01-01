@@ -79,7 +79,7 @@ macro_rules! static_re {
 // pass if profiling ever says parse is hot — it is per-message, it won't be.
 static_re!(
     AMOUNT_RE,
-    r"(?:₹|Rs\.?|INR\.?)[ \t\n\x0B\f\r]*([0-9,]+(?:\.[0-9]{1,2})?)"
+    r"(?:₹|Rs\.?:?|INR\.?:?)[ \t\n\x0B\f\r]*([0-9,]+(?:\.[0-9]{1,2})?)"
 );
 static_re!(
     AMOUNT_TRAILING_RE,
@@ -106,7 +106,7 @@ pub(crate) fn has_explicit_currency_amount(text: &str) -> bool {
 
 static_re!(
     CONTEXTUAL_AMOUNT_RE,
-    r"(?:debited (?:by|for)|credited (?:with|by)|spent|paid|amount of|txn of|transfer of)[ \t\n\x0B\f\r]+((?:INR|Rs\.?|₹)?[ \t\n\x0B\f\r]*([0-9,]+(?:\.[0-9]{1,2})?))"
+    r"(?:debited (?:by|for)|credited (?:with|by)|spent|paid|amount of|txn of|transfer of)[ \t\n\x0B\f\r]+((?:INR\.?:?|Rs\.?:?|₹)?[ \t\n\x0B\f\r]*([0-9,]+(?:\.[0-9]{1,2})?))"
 );
 static_re!(
     SPEND_RE,
@@ -214,7 +214,7 @@ static_re!(
         r"(?:a/c|acct|account|ac|card|credit card|debit card|bank)",
         r"(?:[ \t\n\x0B\f\r]*no\.?|[ \t\n\x0B\f\r]*number)?",
         r"(?:[ \t\n\x0B\f\r]*ending[ \t\n\x0B\f\r]*(?:in|with))?",
-        r"[ \t\n\x0B\f\r]*(?:x|X|\*|•|●|-)*[ \t\n\x0B\f\r]*([0-9]{3,18})\b"
+        r"[ \t\n\x0B\f\r]*(?:(?:x|X|\*|•|●|-)[ \t]*)*([0-9]{3,18})\b"
     )
 );
 static_re!(
