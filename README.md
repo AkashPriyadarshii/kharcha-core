@@ -1,20 +1,18 @@
 <!-- Title: kharcha-core — deterministic Rust engine for UPI expense tracking -->
-
-**Support:** fuel the next build — [![Buy Me a Coffee](https://img.shields.io/badge/Buy%20Me%20a%20Coffee-ffdd00?style=for-the-badge&logo=buy-me-a-coffee&logoColor=black)](https://buymeacoffee.com/AkashPriyadarshi)
-
-<!-- Description: Rule-based Rust core that turns UPI/SMS/notification text into structured payments. Layer 0 TRAI DLT gate, spam & AutoPay PDN rejection, smart rules, recurring detection, exact i64 paise money, triple-signal dedupe, UniFFI Kotlin/Swift bridge. No AI. -->
-<!-- Keywords: upi expense tracker, sms parser rust, upi parser, bank sms parser india, gpay phonepe paytm parser, transaction dedupe, uniffi kotlin, paise money, offline expense tracker, trai dlt -->
+<!-- Description: Rule-based Rust core that turns UPI/SMS/notification text into structured payments. Modular 187-bank registry, 36 ISO currencies, Layer 0 TRAI DLT gate, spam & AutoPay PDN rejection, smart/user rules, recurring detection, exact i64 minor-unit money, triple-signal dedupe, UniFFI Kotlin/Swift bridge. No AI. -->
+<!-- Keywords: upi expense tracker, sms parser rust, upi parser, bank sms parser india, gpay phonepe paytm parser, multi-currency sms parser, transaction dedupe, uniffi kotlin, paise money, offline expense tracker, trai dlt -->
 
 <div align="center">
   <img src="assets/icon/app_icon.png" width="96" height="96" alt="kharcha-core logo">
   <h1>kharcha-core</h1>
-  <p><strong>Deterministic Rust engine for UPI expense tracking. Text in, payment out.</strong></p>
+  <p><strong>Deterministic Rust engine for SMS &amp; notification expense tracking. Text in, payment out.</strong></p>
 
-  <a href="https://github.com/AkashPriyadarshii/kharcha-core/releases"><img src="https://img.shields.io/badge/version-0.4--dev%20(v0.3.0%20released)-0A6B4D?style=flat-square" alt="Version"></a>
+  <a href="https://github.com/AkashPriyadarshii/kharcha-core/releases"><img src="https://img.shields.io/github/v/release/AkashPriyadarshii/kharcha-core?style=flat-square&color=0A6B4D&label=release" alt="Release"></a>
   <a href="https://github.com/AkashPriyadarshii/kharcha-core/blob/main/LICENSE"><img src="https://img.shields.io/badge/license-MIT-0A6B4D?style=flat-square" alt="License"></a>
   <a href="https://github.com/AkashPriyadarshii/kharcha-core/actions"><img src="https://img.shields.io/badge/tests-503%20passing-0A6B4D?style=flat-square" alt="Tests"></a>
   <a href="https://www.rust-lang.org/"><img src="https://img.shields.io/badge/rust-2024%20edition-0A6B4D?style=flat-square" alt="Rust"></a>
   <a href="https://crates.io/crates/kharcha-core"><img src="https://img.shields.io/crates/v/kharcha-core?style=flat-square&color=0A6B4D" alt="crates.io"></a>
+  <a href="https://crates.io/crates/kharcha-core"><img src="https://img.shields.io/crates/d/kharcha-core?style=flat-square&color=0A6B4D" alt="downloads"></a>
 
   <p>by <a href="https://github.com/AkashPriyadarshii">Akash Priyadarshi</a></p>
   <p>
@@ -28,8 +26,6 @@
     <a href="docs/INTEGRATION.md">Integrate</a>
   </p>
 </div>
-
-[![crates.io](https://img.shields.io/crates/v/kharcha-core?style=flat-square)](https://crates.io/crates/kharcha-core) [![downloads](https://img.shields.io/crates/d/kharcha-core?style=flat-square)](https://crates.io/crates/kharcha-core) [![release](https://img.shields.io/github/v/release/AkashPriyadarshii/kharcha-core?style=flat-square&label=release)](https://github.com/AkashPriyadarshii/kharcha-core/releases)
 
 ---
 
@@ -154,12 +150,16 @@ MIT — see [LICENSE](LICENSE).
 
 ### Ecosystem
 
-- [kharcha](https://github.com/AkashPriyadarshii/kharcha) — India-first UPI expense tracker for Android (Kotlin + Jetpack Compose)
-- [jev-curate](https://github.com/AkashPriyadarshii/jev-curate) — High-throughput synthetic & pretraining dataset sifter in Rust
-- [jev-seo](https://github.com/AkashPriyadarshii/jev-seo) — Rust SEO & GEO audit toolkit + 15-tool MCP server
-- [tdlib-android](https://github.com/AkashPriyadarshii/tdlib-android) — Precompiled TDLib AARs for all 4 Android ABIs + Kotlin Coroutines wrapper
-- [rustygrep](https://github.com/AkashPriyadarshii/rustygrep) — LLM-oriented grep CLI + stdio MCP server built on ripgrep crates
+| Project | Tech | What it is |
+|---|---|---|
+| [**kharcha**](https://github.com/AkashPriyadarshii/kharcha) | Kotlin / Rust | Offline-first UPI & SMS expense tracker (Android + UniFFI core) |
+| [**jev-curate**](https://github.com/AkashPriyadarshii/jev-curate) | Rust | Streaming Parquet/JSONL dataset sifter for TypeSafe Jev agents |
+| [**jev-seo**](https://github.com/AkashPriyadarshii/jev-seo) | Rust | Free SEO/GEO audits plus MCP server for coding agents |
+| [**jev-superpowers**](https://github.com/AkashPriyadarshii/jev-superpowers) | Markdown / Shell | Systematic dev framework for AI coding agents |
+| [**fast-croniter**](https://github.com/AkashPriyadarshii/fast-croniter) | Python / Rust | Drop-in Rust replacement for Python's `croniter` (PyO3 `abi3` wheels) |
+| [**ziggygrep**](https://github.com/AkashPriyadarshii/ziggygrep) | Zig | Fast literal `grep` replacement in pure Zig |
+| [**tdlib-android**](https://github.com/AkashPriyadarshii/tdlib-android) | Kotlin / C++ | Precompiled TDLib for all 4 Android ABIs |
 
 ### Author
 
-**Akash Priyadarshi** (Patna, Bihar, India) · [GitHub](https://github.com/AkashPriyadarshii) · [Portfolio](https://akashpriyadarshi.vercel.app) · [LinkedIn](https://linkedin.com/in/akashpriyadarshii) · [Resume](https://akashpriyadarshii.github.io/Resume/)
+**Akash Priyadarshi** (Patna, Bihar, India) · [GitHub](https://github.com/AkashPriyadarshii) · [Portfolio](https://akashpriyadarshi.vercel.app) · [LinkedIn](https://linkedin.com/in/akashpriyadarshii) · [Resume](https://akashpriyadarshii.github.io/Resume/) · [Support](https://buymeacoffee.com/AkashPriyadarshi)
