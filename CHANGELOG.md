@@ -3,6 +3,13 @@
 Discipline: dated section per tag BEFORE tagging. The release workflow fails
 the build when `Cargo.toml` version and tag disagree.
 
+## v0.4.1 — 2027-01-01
+
+- **User-rule parity (`src/rules.rs`):** Added `RuleField::{Category, Bank, Mask}` and `RuleTx::{category: String, bank: Option<String>, mask: Option<String>}` so Android consumers can replace duplicate Kotlin rule evaluation (`RuleEngineNative.kt`). Preserves `bank eq ""` matching `None` and whitespace-only values; `Neq`, `Contains`, and `StartsWith` return `false` on `None`.
+- **UniFFI exports (`src/ffi.rs`):** Exported `canonical_sender_key(sender: String) -> String` and `is_placeholder_merchant(merchant: String) -> bool` with `text_ok` size guards (fail-closed `""` / `false` on oversized input). Extended `evaluate_user_rules` `text_ok` guards to `tx.category`, `tx.bank`, and `tx.mask`.
+- **Tests (`tests/user_rules_parity.rs`, `src/ffi.rs`):** Added `Category`/`Bank`/`Mask` matching, `None` negative cases, `bank eq ""` parity, invalid-op/value guards, and FFI oversize checks.
+- **Verification snapshot (2027-01-01):** `cargo test -j 2 --quiet` **514 passed, 0 failed**; `cargo clippy -j 2 --all-targets -- -D warnings` clean; `cargo fmt --check` clean; **33 `#[uniffi::export]` functions**.
+
 ## v0.4.0 — 2027-01-01
 
 - **Modular bank registry (`src/banks/`):** content-aware multi-parser dispatch across **187** commercial/PSU banks, payment banks, credit-card issuers, wallets, SFBs, regional/co-op banks, and global mobile-money rails (`big_banks`, `fintech_cards`, `regional_banks`, `global_banks`). Exact-core `resolve_bank_from_sender` replaces substring matching (eliminates `FEDEX`/`BOBBLE`/`KBANK->Kotak` spoofs).
