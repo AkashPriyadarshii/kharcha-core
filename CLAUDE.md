@@ -7,7 +7,7 @@ Port of kharcha's deterministic core (Dart `lib/core/*` + `GenericUpiParser.kt` 
 - NO AI/LLM in this crate. Rule maps and regex only.
 - Money = i64 paise. No float storage, no float math on amounts.
 - Parity with the Dart parser output on every corpus row. Deviating "improvements" are bugs — file them, don't ship them.
-- No new deps without owner approval. Current: `fancy-regex` (Dart lookahead ports) + `uniffi` (Kotlin bridge, `ffi.rs` only).
+- No new deps without owner approval. Current: `regex = "1"` (linear-time; the old `fancy-regex` lookarounds were rewritten in the K1 migration) + `uniffi` 0.33 (Kotlin bridge; wire types live in `ffi.rs`, some `uniffi::Record` derives stay on core types).
 
 ## Standards
 
@@ -20,7 +20,8 @@ Port of kharcha's deterministic core (Dart `lib/core/*` + `GenericUpiParser.kt` 
 
 ```bash
 cargo test
-cargo clippy -- -D warnings
+cargo clippy --all-targets -- -D warnings
+cargo fmt --check
 ```
 
 ## Definition of done

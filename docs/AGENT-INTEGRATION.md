@@ -5,17 +5,22 @@ unrequested abstractions. Mark real shortcuts with `// ponytail:`.
 
 ## Binding a new consumer (Kotlin done, Swift/Python/Ruby open)
 
-1. The `ffi.rs` surface is the ONLY surface. Core modules stay FFI-agnostic
-   (lifetimes, slices, `&str` never cross the boundary — owned types only).
+1. The `ffi.rs` functions are the ONLY callable surface across the boundary.
+   Core function signatures stay FFI-agnostic (lifetimes, slices, `&str`
+   never cross — owned types only). Wire shapes may carry
+   `uniffi::Record`/`uniffi::Enum` derives directly on core data types
+   (the current code does); only function exports must live in `ffi.rs`.
 2. New API? Add a wrapper in `ffi.rs` + `#[uniffi::export]`, derive
    `uniffi::Record`/`uniffi::Enum` on any new shape. Never annotate core
    function signatures for FFI — wrap them.
 3. Regenerate bindings (see INTEGRATION.md) and commit them in the same change.
 4. Never hand-edit `bindings/`. Never add a second hand-rolled JNI layer
    beside uniffi — one bridge or none.
-5. Record/enum fields are append-only in practice: renaming or retyping a
-   field breaks every consumer silently (no schema check). Treat it as a
-   breaking change: flag it, don't sneak it.
+5. Record/enum changes are wire changes: UniFFI embeds API checksums and the
+   generated Kotlin throws on `.so`/`.kt` mismatch at init, so a renamed,
+   reordered or retyped field is a hard runtime break, not silent corruption.
+   Append fields as `Option` only; never reorder enum variants. Treat every
+   shape change as a breaking/minor version bump: flag it, don't sneak it.
 
 ## Evolving behavior (parser, dedupe, categorize)
 
@@ -27,7 +32,7 @@ unrequested abstractions. Mark real shortcuts with `// ponytail:`.
 3. **Dedupe order is load-bearing:** ref gate → hash gate → window.
    Don't reorder; each gate's test names the attack it stops.
 4. **Money stays i64 paise.** No float, no decimal crate, no exceptions.
-5. **No new deps without owner approval.** Current: `fancy-regex`, `uniffi`.
+5. **No new deps without owner approval.** Current: `regex = "1"` (linear-time; `fancy-regex` was removed in the K1 migration), `uniffi` 0.33; dev-only `proptest`.
 
 ## Adding a v1.x bank backend
 
@@ -40,8 +45,9 @@ Never reorder existing backends without stating why.
 ## Verification gate (every change)
 
 ```bash
-cargo test                                  # 59 tests: 24 unit + 35 parity rows
+cargo test                                  # record the actual count in STATE.md; do not hardcode it in docs
 cargo clippy --all-targets -- -D warnings   # zero warnings, no allows
+cargo fmt --check
 cargo build                                 # cdylib still links
 ```
 
