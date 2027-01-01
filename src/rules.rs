@@ -125,6 +125,9 @@ pub enum RuleField {
     PaymentMethod,
     Sender,
     Note,
+    Category,
+    Bank,
+    Mask,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
@@ -181,6 +184,9 @@ pub struct RuleTx {
     pub payment_method: String,
     pub sender: String,
     pub note: Option<String>,
+    pub category: String,
+    pub bank: Option<String>,
+    pub mask: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
@@ -196,8 +202,17 @@ fn valid_text(s: &str, max_len: usize) -> bool {
 
 fn condition_valid(c: &UserCondition) -> bool {
     match (c.field, c.op, &c.value) {
+        (RuleField::Bank, RuleOp::Eq, RuleValue::Text { value }) => {
+            value.trim().chars().count() <= MAX_RULE_TEXT_LEN
+        }
         (
-            RuleField::Merchant | RuleField::PaymentMethod | RuleField::Sender | RuleField::Note,
+            RuleField::Merchant
+            | RuleField::PaymentMethod
+            | RuleField::Sender
+            | RuleField::Note
+            | RuleField::Category
+            | RuleField::Bank
+            | RuleField::Mask,
             RuleOp::Eq | RuleOp::Neq | RuleOp::Contains | RuleOp::StartsWith,
             RuleValue::Text { value },
         ) => valid_text(value, MAX_RULE_TEXT_LEN),
@@ -258,6 +273,18 @@ fn eval_condition(c: &UserCondition, tx: &RuleTx) -> bool {
         (RuleField::Note, RuleValue::Text { value }) => {
             eval_text(tx.note.as_deref().unwrap_or(""), c.op, value)
         }
+        (RuleField::Category, RuleValue::Text { value }) => eval_text(&tx.category, c.op, value),
+        (RuleField::Bank, RuleValue::Text { value }) if c.op == RuleOp::Eq => {
+            eval_text(tx.bank.as_deref().unwrap_or(""), c.op, value)
+        }
+        (RuleField::Bank, RuleValue::Text { value }) => tx
+            .bank
+            .as_deref()
+            .is_some_and(|b| eval_text(b, c.op, value)),
+        (RuleField::Mask, RuleValue::Text { value }) => tx
+            .mask
+            .as_deref()
+            .is_some_and(|m| eval_text(m, c.op, value)),
         (RuleField::AmountPaise, RuleValue::Paise { value }) => match c.op {
             RuleOp::Eq => tx.amount_paise == *value,
             RuleOp::Neq => tx.amount_paise != *value,

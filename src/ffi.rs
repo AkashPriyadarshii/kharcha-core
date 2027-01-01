@@ -197,6 +197,11 @@ pub fn normalize_merchant_text(raw: String) -> String {
 }
 
 #[uniffi::export]
+pub fn is_placeholder_merchant(merchant: String) -> bool {
+    text_ok(&merchant) && crate::categorize::is_placeholder_merchant(&merchant)
+}
+
+#[uniffi::export]
 pub fn split_bill(total_paise: i64, count: u64) -> Vec<i64> {
     // Audit: try_from can't truncate — absurd counts funnel into the 10k
     // clamp in split_bill_paisa and come back empty (see INTEGRATION.md).
@@ -253,6 +258,14 @@ pub fn sender_trust_class_v2(sender: String) -> crate::dlt::SenderTrust {
         return crate::dlt::SenderTrust::Untrusted;
     }
     crate::dlt::sender_trust_class_v2(&sender)
+}
+
+#[uniffi::export]
+pub fn canonical_sender_key(sender: String) -> String {
+    if !text_ok(&sender) {
+        return String::new();
+    }
+    crate::dlt::canonical_sender_key(&sender)
 }
 
 #[uniffi::export]
@@ -359,6 +372,9 @@ pub fn evaluate_user_rules(
         || !text_ok(&tx.payment_method)
         || !text_ok(&tx.sender)
         || tx.note.as_deref().is_some_and(|n| !text_ok(n))
+        || !text_ok(&tx.category)
+        || tx.bank.as_deref().is_some_and(|b| !text_ok(b))
+        || tx.mask.as_deref().is_some_and(|m| !text_ok(m))
     {
         return None;
     }
@@ -529,5 +545,104 @@ mod tests {
                 backfill_ref: false
             }
         );
+    }
+
+    #[test]
+    fn ffi_canonical_sender_key_and_placeholder_merchant() {
+        assert_eq!(canonical_sender_key("AD-HDFCBK-S".into()), "HDFCBK");
+        assert_eq!(canonical_sender_key("  jx-icicib-t ".into()), "ICICIB");
+        assert_eq!(canonical_sender_key("hdfcbk".into()), "HDFCBK");
+        assert_eq!(
+            canonical_sender_key("com.google.android.apps.nbu.paisa.user".into()),
+            "COM.GOOGLE.ANDROID.APPS.NBU.PAISA.USER"
+        );
+        assert_eq!(canonical_sender_key("".into()), "");
+        assert_eq!(canonical_sender_key("A".repeat(MAX_TEXT_BYTES + 1)), "");
+
+        assert!(is_placeholder_merchant("".into()));
+        assert!(is_placeholder_merchant("Unknown".into()));
+        assert!(is_placeholder_merchant(" UPI ".into()));
+        assert!(is_placeholder_merchant("N/A".into()));
+        assert!(is_placeholder_merchant("self-transfer".into()));
+        assert!(!is_placeholder_merchant("Swiggy".into()));
+        assert!(!is_placeholder_merchant("Zomato".into()));
+        assert!(!is_placeholder_merchant("a".repeat(MAX_TEXT_BYTES + 1)));
+    }
+
+    #[test]
+    fn ffi_evaluate_user_rules_category_bank_mask_and_oversize_guards() {
+        use crate::rules::{
+            RuleField, RuleOp, RuleTx, RuleValue, UserAction, UserCondition, UserRule,
+        };
+
+        let tx = RuleTx {
+            merchant: "Swiggy".into(),
+            amount_paise: 25_000,
+            is_income: false,
+            payment_method: "UPI".into(),
+            sender: "AD-HDFCBK-S".into(),
+            note: None,
+            category: "Food".into(),
+            bank: Some("HDFC".into()),
+            mask: Some("XX1234".into()),
+        };
+
+        let rules = vec![UserRule {
+            id: "r_cbm".into(),
+            priority: 1,
+            created_at_ms: 100,
+            enabled: true,
+            conditions: vec![
+                UserCondition {
+                    field: RuleField::Category,
+                    op: RuleOp::Eq,
+                    value: RuleValue::Text {
+                        value: "food".into(),
+                    },
+                    connector: None,
+                },
+                UserCondition {
+                    field: RuleField::Bank,
+                    op: RuleOp::Eq,
+                    value: RuleValue::Text {
+                        value: "hdfc".into(),
+                    },
+                    connector: None,
+                },
+                UserCondition {
+                    field: RuleField::Mask,
+                    op: RuleOp::Contains,
+                    value: RuleValue::Text {
+                        value: "1234".into(),
+                    },
+                    connector: None,
+                },
+            ],
+            actions: vec![UserAction::BlockSave],
+        }];
+
+        assert_eq!(
+            evaluate_user_rules(rules.clone(), tx.clone())
+                .unwrap()
+                .rule_id,
+            "r_cbm"
+        );
+
+        let mut none_bank = tx.clone();
+        none_bank.bank = None;
+        assert!(evaluate_user_rules(rules.clone(), none_bank).is_none());
+
+        let big = "x".repeat(MAX_TEXT_BYTES + 1);
+        let mut bad_cat = tx.clone();
+        bad_cat.category = big.clone();
+        assert!(evaluate_user_rules(rules.clone(), bad_cat).is_none());
+
+        let mut bad_bank = tx.clone();
+        bad_bank.bank = Some(big.clone());
+        assert!(evaluate_user_rules(rules.clone(), bad_bank).is_none());
+
+        let mut bad_mask = tx;
+        bad_mask.mask = Some(big);
+        assert!(evaluate_user_rules(rules, bad_mask).is_none());
     }
 }
