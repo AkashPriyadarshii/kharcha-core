@@ -113,7 +113,7 @@ src/
   lib.rs             — public API + uniffi scaffolding
   engine.rs          — parse(sms, sender, ts): Layer 0 DLT gate, batch API, content hash
   dlt.rs             — TRAI DLT suffix gate (-P reject; -T/-S/-G allow) + bank sender lookup
-  parser.rs          — UPI/bank SMS parser (fancy-regex lookahead)
+  parser.rs          — UPI/bank SMS parser (linear-time `regex` patterns)
   non_transaction.rs — spam, OTP, promo, collect, and AutoPay PDN rejection
   categorize.rs      — merchant normalization + learned-beats-builtin category match
   rules.rs           — priority-ordered smart rules engine

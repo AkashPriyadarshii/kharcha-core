@@ -19,3 +19,7 @@ Thumbs.db
 *.keystore
 key.properties
 *RESEARCH*.md
+
+# Python validator cache (scripts/*.py)
+__pycache__/
+*.pyc

@@ -78,11 +78,17 @@ pub fn simplify_debts(balances: &[(String, i64)]) -> Vec<DebtSettlement> {
         let (creditor_name, credit) = creditors.remove(0);
 
         let settle_amount = debt.min(credit);
-        settlements.push(DebtSettlement {
-            debtor: debtor_name.clone(),
-            creditor: creditor_name.clone(),
-            amount_paise: settle_amount,
-        });
+        // Duplicate participant rows can put the same name on both sides
+        // (e.g. ("a",-100) + ("a",+100)). Paying oneself is never a real
+        // transfer: consume the matched amounts (the remainder logic below
+        // still nets them) but emit no self-settlement.
+        if debtor_name != creditor_name {
+            settlements.push(DebtSettlement {
+                debtor: debtor_name.clone(),
+                creditor: creditor_name.clone(),
+                amount_paise: settle_amount,
+            });
+        }
 
         if debt > settle_amount {
             let Some(remaining_debt) = debt.checked_sub(settle_amount) else {
@@ -178,5 +184,33 @@ mod tests {
     fn simplify_debts_invalid_non_zero_sum() {
         let balances = vec![("Alice".to_string(), -1000), ("Bob".to_string(), 500)];
         assert!(simplify_debts(&balances).is_empty());
+    }
+
+    #[test]
+    fn simplify_debts_duplicate_name_emits_no_self_transfer() {
+        // Same participant listed on both sides (duplicate rows): the pair
+        // nets to zero and must not produce an "a -> a" settlement.
+        let balances = vec![("a".to_string(), -100), ("a".to_string(), 100)];
+        let settlements = simplify_debts(&balances);
+        assert!(
+            settlements.is_empty(),
+            "self settlement leaked: {settlements:?}"
+        );
+
+        // Unequal duplicate rows still net correctly against other people.
+        let balances = vec![
+            ("a".to_string(), -100),
+            ("a".to_string(), 60),
+            ("b".to_string(), 40),
+        ];
+        let settlements = simplify_debts(&balances);
+        assert!(settlements.iter().all(|s| s.debtor != s.creditor));
+        let mut net: std::collections::HashMap<String, i64> = std::collections::HashMap::new();
+        for s in &settlements {
+            *net.entry(s.debtor.clone()).or_insert(0) -= s.amount_paise;
+            *net.entry(s.creditor.clone()).or_insert(0) += s.amount_paise;
+        }
+        assert_eq!(net.get("a"), Some(&-40));
+        assert_eq!(net.get("b"), Some(&40));
     }
 }

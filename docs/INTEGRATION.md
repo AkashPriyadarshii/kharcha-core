@@ -42,31 +42,61 @@ decides; you store.
 - **Senders are normalized** (trimmed, uppercased) inside `parse_capture`. Store what it returns.
 - **`content_hash`** identifies an exact capture across channels/clocks
   (over amount|direction|merchant|ref — sender excluded so SMS vs push match).
-  Persist it on your row at insert — it powers the hash dedupe gate.
-  Residual edge: identical ref-less captures from different senders far apart
-  in time merge. Accept it or add a sender check in your query.
+  Persist it on your row at insert — it powers the hash dedupe gate. The hash
+  gate is **window-bounded (±5 min, same as the timestamp window)**: identical
+  ref-less captures far apart in time are treated as separate payments by
+  design, not duplicates. Query hash candidates together with the ±5 min
+  window (or an explicit ref match), never as an unbounded all-time lookup.
 - **Post-decision enrichment is yours**, same as the Dart side: income→your
   income category, wallet match/auto-create from `accountMask`/`bankName`.
   The core answers insert-or-skip only.
 - **`needs_review`** = weak signal. Surface it, don't drop it. Current round-2 truth: contextual amount (amount without a currency symbol), fallback-merchant extraction, or `merchant == "Unknown"` with no corroborating account mask / balance can set it. A corroborating account mask or stated balance can clear the bare-amount case.
+- **Prefer the structured outcome.** `parse_capture_outcome(body, sender, ts)`
+  always returns a `ParseOutcome` with a closed `kind`
+  (`debit|credit|card_bill|upcoming|financial_unparsed|non_financial`),
+  `confidence`, `review_reasons`/`info_reasons`, optional `payment` and
+  `card_bill`, and a ≤120-scalar `evidence_snippet` (suppressed when secret
+  context is detected). `parse_capture`/`parse_captures` are the legacy
+  nullable forms; new consumers should use the outcome API and its batch
+  twin `parse_capture_outcomes`.
 - **`Option` = absence, not error.** `parse_capture`/`parse_captures` return
    null for spam/casual text — and for bodies past 16 KB (`max_body_bytes()`);
    read the limit caller-side if the distinction matters.
-- **Batch drains are capped** at `max_batch_items()` (10,000): the exported
-  `parse_captures` keeps the input length and the tail comes back null. Chunk
-  bigger backlogs caller-side.
+- **Batch drains:** parsing is capped at `max_batch_items()` (10,000); the
+  batch exports preserve input length and return tail items as
+  null/`non_financial`+`oversize`. UniFFI still deserializes the whole input
+  list, so chunk large backlogs caller-side (the shipped Android drain uses
+  chunks of 250). Every String parameter is capped at 16 KB and every Vec at
+  10,000 items on the v0.3 FFI surface; oversize input fails closed with the
+  export's empty/null/`untrusted` value.
 - **`split_bill` returns `[]`** for count 0 and for absurd counts (>10,000) alike — validate count yourself if the distinction matters.
 - **Threading.** Everything is pure: no globals beyond compiled regexes, no locks, no I/O. Call from any thread, including a background SMS-drain worker. Same input → same output, always.
 
 ## API map
 
-| Call | Replaces |
+Current surface: **20 exported functions** (v0.3 line; v0.2.0 tag had 17).
+
+| Call | Replaces / purpose |
 |---|---|
-| `parse_capture` / `parse_captures` | Dart `parseUpiNotification`, Kotlin `GenericUpiParser.parse` |
-| `check_capture` | `insertCaptured` dedupe (ref → hash → 300s window) |
+| `parse_capture` / `parse_captures` | Legacy nullable parse (Dart `parseUpiNotification`, Kotlin `GenericUpiParser.parse`) |
+| `parse_capture_outcome` / `parse_capture_outcomes` | **Preferred:** closed-kind `ParseOutcome` (+ batch twin for drain loops) |
+| `check_capture` | `insertCaptured` dedupe (ref → hash → PSP/UTR → 300s window); caller supplies live rows |
 | `categorize_merchant` + `normalize_merchant_text` | `Categorizer` |
+| `apply_smart_rules` | Priority-ordered merchant contains/starts/exact rules → category + normalized merchant |
+| `detect_recurring_subscriptions` | Weekly/monthly/yearly cadence from `(merchant, amount, ts)` rows |
+| `sender_trust_class` / `is_known_bank_sender` / `is_promotional_dlt_sender` | DLT sender gate: `"bank"` / `"commercial"` / `"untrusted"`; `-P` promo detection |
 | `apply_filter` | `TransactionFilter.apply` |
-| `split_bill`, `parse_amount`, `is_spam`, `encode_inbox_line` | Same-named Dart helpers |
+| `split_bill` / `simplify_debts` | Exact-paise split + greedy debt simplification |
+| `parse_amount` / `is_spam` / `encode_inbox_line` | Same-named Dart helpers |
+| `max_body_bytes` / `max_batch_items` | The 16 KB / 10,000 caps as constants |
+
+### Kotlin/JVM dependency note
+
+The generated bindings use JNA directly (`import com.sun.jna.*`). Android
+consumers must include `net.java.dev.jna:jna` (the shipped app uses
+`jna:5.17.0@aar`); plain JVM consumers need the JNA jar on the classpath.
+Rust `Default` impls are not exposed as Kotlin default arguments — construct
+records with all fields explicitly (e.g. `TransactionFilter`'s seven fields).
 
 ## Pin a release (FOSS consumers + kharcha shell)
 
