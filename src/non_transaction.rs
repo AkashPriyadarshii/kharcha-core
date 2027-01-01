@@ -10,6 +10,7 @@
 //! - Otherwise patterns are verbatim from the Dart source so the two files
 //!   stay diffable, except for the beneficiary delivery report rule below.
 
+use std::borrow::Cow;
 use std::sync::LazyLock;
 
 use regex::Regex;
@@ -38,7 +39,7 @@ fn non_bill_pattern() -> &'static Regex {
             r#"otp[0-9]*\b|motp\b|totp\b|one[- \t\n\x0B\f\r]+time[- \t\n\x0B\f\r]+(?:password|passcode)|passcode|verification code|verification pin|security code|secret code|secret pin|2fa code|confirmation code|transaction password|do not share|never share|"#,
             r#"is your code|your code is|auth code|use code [0-9]|pin for txn|"#,
             // 4. Marketing promos, Loan offers, Rewards, Gamification, Lottery, Referral & Investment spam
-            r#"pre-approved|pre approved|loan offer|apply for loan|instant loan|personal loan of|personal loan|"#,
+            r#"pre-approved|pre approved|loan offer|apply for loan|instant loan of|personal loan of|"#,
             r#"eligible for .*?(?:loan|credit)|loan sanctioned|approved loan|get a loan|quick cash|instant cash|"#,
             r#"zero paperwork|instant disbursal|"#,
             r#"convert (?:your )?(?:recent )?(?:spend|purchase|bill)|convert to emi|into (?:easy )?emis?|into [0-9]+ (?:easy )?emis|"#,
@@ -85,7 +86,13 @@ fn non_bill_pattern() -> &'static Regex {
             r#"failed|declined|unsuccessful|cancelled|canceled|could not be processed|timed out|aborted|rejected|"#,
             // 7. Orders & Deliveries & Security/Auth (not payment transfers)
             r#"out for delivery|order placed|order confirmed|item dispatched|shipment|tracking id|"#,
-            r#"refund initiated|refund will reflect|"#,
+            r#"refund initiated|refund will reflect|refund reference (?:number|no|id)|"#,
+            r#"sms alerts? will be sent|"#,
+            r#"to avoid charges|avoid penalty|maintain (?:minimum|average) (?:monthly )?balance|"#,
+            r#"spend summary|monthly spend summary|weekly spend summary|total spent this (?:month|week|year)|you have spent (?:[^.\r\n]|\.[0-9]){0,60} this (?:month|week|year)|"#,
+            r#"paid too much|coupon worth|"#,
+            r#"cheque (?:[^\r\n]){0,80} returned unpaid|"#,
+            r#"not processed as bill already paid|auto[- ]?debit (?:[^\r\n]){0,60} not processed|"#,
             r#"logged in from|login alert|device registered|pin reset|linked successfully"#,
             r#")\b)"#,
         ))
@@ -122,10 +129,15 @@ fn token_is_negation(tok: &str) -> bool {
     tok == "not" || tok == "no" || tok == "without" || tok.ends_with("n't") || tok.ends_with("n’t")
 }
 
+fn is_post_paid_token(tokens: &[&str], idx: usize) -> bool {
+    tokens[idx] == "paid" && idx > 0 && tokens[idx - 1] == "post"
+}
+
 fn has_unnegated_word(text: &str, word: &str) -> bool {
     let tokens = word_tokens(text);
     tokens.iter().enumerate().any(|(i, tok)| {
         *tok == word
+            && !is_post_paid_token(&tokens, i)
             && !tokens[..i]
                 .iter()
                 .rev()
@@ -172,7 +184,9 @@ fn has_settled_verb(text: &str) -> bool {
         let tokens = word_tokens(&text[s..e]);
         for (i, tok) in tokens.iter().enumerate() {
             let is_paid = *tok == "paid";
-            if !is_paid && !matches!(*tok, "debited" | "spent" | "charged") {
+            if (!is_paid && !matches!(*tok, "debited" | "spent" | "charged"))
+                || is_post_paid_token(&tokens, i)
+            {
                 continue;
             }
             let vetoed = tokens[..i].iter().rev().take(3).any(|prior| {
@@ -217,12 +231,62 @@ pub(crate) fn has_completed_word(text: &str, verbs: &[&str]) -> bool {
     let tokens = word_tokens(text);
     tokens.iter().enumerate().any(|(i, tok)| {
         verbs.contains(tok)
+            && !is_post_paid_token(&tokens, i)
             && !tokens[..i]
                 .iter()
                 .rev()
                 .take(3)
                 .any(|prior| token_is_negation(prior) || token_is_prospective_marker(prior))
     })
+}
+
+/// Sentence-scoped edge non-transaction categories:
+/// - convert-to-EMI invitations quoting past spend
+/// - IPO / ASBA fund-blocking holds
+/// - reward e-voucher delivery notices (not purchases)
+/// - pre-approved loan ads
+fn is_edge_non_tx_sentence(lc: &str) -> bool {
+    let is_emi_invite = (lc.contains("convert")
+        && (lc.contains("into emi") || lc.contains("into easy emi") || lc.contains("to emi")))
+        || lc.contains("eligible to convert");
+    let is_ipo_asba_hold = lc.contains("asba")
+        || lc.contains("ipo application")
+        || (lc.contains("blocked") && (lc.contains("ipo") || lc.contains("asba")));
+    let is_voucher_delivery =
+        (lc.contains("e-voucher") || lc.contains("evoucher") || lc.contains("voucher"))
+            && (lc.contains("delivered")
+                || lc.contains("dispatched")
+                || lc.contains("sent to your")
+                || lc.contains("redeemable")
+                || lc.contains("worth"))
+            && !lc.contains("purchase")
+            && !lc.contains("bought");
+    let has_loan_ad_signal = lc.contains("offer")
+        || lc.contains("apply")
+        || lc.contains("up to")
+        || lc.contains("eligible")
+        || lc.contains("avail")
+        || lc.contains("approved loan");
+    let is_pre_approved_loan = lc.contains("pre-approved")
+        || lc.contains("pre approved")
+        || lc.contains("preapproved")
+        || (lc.contains("loan")
+            && has_loan_ad_signal
+            && (lc.contains("loan offer")
+                || lc.contains("instant loan")
+                || lc.contains("personal loan")
+                || lc.contains("approved loan")));
+    let is_loyalty_promo = lc.contains("cash points")
+        || lc.contains("welcome bonus")
+        || lc.contains("welcome cash")
+        || lc.contains("can be credited")
+        || lc.contains("recharged")
+        || lc.contains("subscription credited");
+    is_emi_invite
+        || is_ipo_asba_hold
+        || is_voucher_delivery
+        || is_pre_approved_loan
+        || is_loyalty_promo
 }
 
 fn has_completed_fee_debit(text: &str) -> bool {
@@ -703,6 +767,8 @@ pub(crate) fn is_upcoming_notice(lc: &str) -> bool {
         "first debit on",
         "mandate reminder",
         "mandate created",
+        "mandate modified",
+        "mandate updated",
         "mandate paused",
         "mandate revoked",
         "pre-debit",
@@ -733,16 +799,49 @@ pub(crate) fn is_upcoming_notice(lc: &str) -> bool {
     tokens.contains(&"pending") || tokens.contains(&"initiated") || tokens.contains(&"processing")
 }
 
+fn is_invisible_control(c: char) -> bool {
+    matches!(
+        c,
+        '\u{200B}'..='\u{200F}' | '\u{061C}' | '\u{202A}'..='\u{202E}' | '\u{FEFF}'
+    )
+}
+
+fn normalize_digit(c: char) -> Option<char> {
+    match c {
+        '\u{0660}'..='\u{0669}' => Some(char::from(b'0' + (c as u32 - 0x0660) as u8)),
+        '\u{06F0}'..='\u{06F9}' => Some(char::from(b'0' + (c as u32 - 0x06F0) as u8)),
+        _ => None,
+    }
+}
+
+/// Strips zero-width/BiDi control characters and normalizes Arabic-Indic
+/// and Persian digits to ASCII `'0'..='9'`. Borrows `s` without allocating
+/// when no such character is present.
+pub(crate) fn strip_invisible_and_normalize_digits(s: &str) -> Cow<'_, str> {
+    if !s
+        .chars()
+        .any(|c| is_invisible_control(c) || normalize_digit(c).is_some())
+    {
+        return Cow::Borrowed(s);
+    }
+    let mut out = String::with_capacity(s.len());
+    for c in s.chars() {
+        if is_invisible_control(c) {
+            continue;
+        }
+        out.push(normalize_digit(c).unwrap_or(c));
+    }
+    Cow::Owned(out)
+}
+
 /// True if `text` is a non-transaction message. The pattern is static and
 /// covered by the tests below.
 pub fn is_non_transaction(text: &str) -> bool {
-    let t = text.trim();
+    let normalized = strip_invisible_and_normalize_digits(text);
+    let t = normalized.trim();
     let lc = t.to_lowercase();
     if lc.contains("mandate created")
-        && (lc.contains("debited")
-            || lc.contains("credited")
-            || lc.contains("deducted")
-            || lc.contains("charged"))
+        && has_completed_word(&lc, &["debited", "credited", "deducted", "charged"])
     {
         return false;
     }
@@ -795,6 +894,7 @@ pub fn is_non_transaction(text: &str) -> bool {
         || tokens.contains(&"rewards")
         || tokens.contains(&"bonus")
         || tokens.contains(&"voucher")
+        || lc.contains("discount")
         || (lc.contains("fee") && (lc.contains("reversed") || lc.contains("reversal")));
     let marketing_shape = lc.contains("up to")
         || lc.contains('%')
@@ -839,6 +939,48 @@ pub fn is_non_transaction(text: &str) -> bool {
     }
     if is_prospective_refund(&lc) {
         return true;
+    }
+    // Sentence-scoped edge gates (convert-to-EMI invite, IPO/ASBA hold,
+    // reward e-voucher delivery, pre-approved loan ad). A completed payment
+    // in another sentence survives footer promos; other non-promo sentences
+    // are still checked against `non_bill_pattern()`.
+    let sentences: Vec<&str> = sentence_ranges(&lc)
+        .into_iter()
+        .map(|(s, e)| &lc[s..e])
+        .collect();
+    if sentences.iter().any(|s| is_edge_non_tx_sentence(s)) {
+        let non_promo: Vec<&str> = sentences
+            .into_iter()
+            .filter(|s| !is_edge_non_tx_sentence(s))
+            .collect();
+        let has_completed_tx = non_promo.iter().any(|s| {
+            has_completed_word(
+                s,
+                &[
+                    "debited",
+                    "credited",
+                    "deducted",
+                    "paid",
+                    "transferred",
+                    "sent",
+                    "spent",
+                    "withdrawn",
+                    "charged",
+                    "received",
+                    "refunded",
+                    "deposited",
+                ],
+            )
+        });
+        if !has_completed_tx {
+            return true;
+        }
+        if non_promo.iter().any(|s| non_bill_pattern().is_match(s)) {
+            return true;
+        }
+        let cleaned = non_promo.join(" ");
+        return !spend_alert_with_bill_header(&cleaned)
+            && (is_bill_notice_only(&cleaned) || bill_reminder_pattern().is_match(&cleaned));
     }
     // Future-payment wording and other non-bill signals still veto a spend.
     if non_bill_pattern().is_match(t) {
@@ -920,6 +1062,7 @@ mod tests {
             "Rohan has requested approval for ₹1,200 payment to Amazon via UPI Circle. Approve in app before 15 mins.",
             "Your A/c 9912 debited by Rs.1,000 on 12-Oct-26 towards UPI LITE top-up. Ref no 429212345678.",
             "₹1,000 debited from A/c XX9912 towards UPI Lite top-up. Avail Bal: ₹14,000.",
+            "Important: Effective 1 Jan 27, SMS alerts will be sent only for txns above Rs 100. No charges will apply for these SMSs.",
         ] {
             assert!(is_non_transaction(s), "{s}");
         }
@@ -971,6 +1114,116 @@ mod tests {
             "Rs 499.00 debited from A/c XX1234 towards Netflix UPI AutoPay UMN: 1234567890. Ref 623829102812.",
         ] {
             assert!(!is_non_transaction(s), "{s}");
+        }
+    }
+
+    #[test]
+    fn rejects_edge_non_transactions_without_completed_tx() {
+        for s in [
+            // Convert-to-EMI invitations quoting past spend
+            "Convert your spend of Rs 5,000 into easy EMI",
+            "Eligible to convert your recent spend of Rs 8,000 into EMI",
+            // IPO / ASBA fund-blocking holds
+            "Rs 15,000 blocked for IPO application",
+            "Rs 15,000 blocked for IPO XYZ Ltd",
+            "ASBA mandate for Rs 15,000 registered for ABC IPO",
+            // Reward e-voucher delivery notices (not purchases)
+            "Your e-voucher worth Rs 500 has been delivered",
+            "Your reward e-voucher of Rs 250 has been dispatched to your email",
+            // Pre-approved loan ads with currency figures
+            "Pre-approved loan up to Rs 5 lakh. Apply now.",
+            "Special offer: Pre approved personal loan of Rs 3,00,000 at 10.5%",
+        ] {
+            assert!(is_non_transaction(s), "{s}");
+        }
+    }
+
+    #[test]
+    fn postpaid_never_triggers_paid_verb() {
+        assert!(!has_completed_word(
+            "your airtel postpaid bill of rs 599",
+            &["paid"]
+        ));
+        assert!(!has_completed_word(
+            "your airtel post-paid bill of rs 599",
+            &["paid"]
+        ));
+        assert!(!has_settled_verb(
+            "your airtel post-paid bill of rs 599 is due"
+        ));
+        assert!(!has_unnegated_word(
+            "your airtel post-paid bill of rs 599",
+            "paid"
+        ));
+        assert!(is_non_transaction(
+            "Your Airtel postpaid bill of Rs 599 is due on 15-Nov-26"
+        ));
+        assert!(is_non_transaction(
+            "Your Airtel post-paid bill of Rs 599 is due on 15-Nov-26"
+        ));
+        // Genuine payment of a postpaid bill still keeps paid verb.
+        assert!(has_completed_word(
+            "rs 599 paid for airtel postpaid bill",
+            &["paid"]
+        ));
+    }
+
+    #[test]
+    fn keeps_completed_payment_with_edge_promo_footer() {
+        for s in [
+            "Rs 500 debited from A/c XX1234 at Swiggy. Pre-approved loan up to Rs 5 lakh",
+            "Rs 5,000 debited from A/c XX1234 at Amazon. Convert your spend into easy EMI.",
+            "Rs 1,200 paid to Zomato via UPI. Your e-voucher worth Rs 100 has been delivered.",
+        ] {
+            assert!(!is_non_transaction(s), "{s}");
+        }
+    }
+
+    #[test]
+    fn normalizes_invisible_bidi_and_arabic_persian_digits() {
+        let plain = "Rs 450 paid to Swiggy";
+        assert!(matches!(
+            strip_invisible_and_normalize_digits(plain),
+            Cow::Borrowed(_)
+        ));
+        assert_eq!(strip_invisible_and_normalize_digits(plain), plain);
+
+        assert_eq!(
+            strip_invisible_and_normalize_digits(
+                "O\u{200B}T\u{200C}P\u{200D}\u{200E}\u{200F}\u{061C}\u{202A}\u{202E}\u{202C}\u{FEFF}"
+            ),
+            "OTP"
+        );
+        assert_eq!(
+            strip_invisible_and_normalize_digits(
+                "\u{0660}\u{0661}\u{0662}\u{0663}\u{0664}\u{0665}\u{0666}\u{0667}\u{0668}\u{0669}"
+            ),
+            "0123456789"
+        );
+        assert_eq!(
+            strip_invisible_and_normalize_digits(
+                "\u{06F0}\u{06F1}\u{06F2}\u{06F3}\u{06F4}\u{06F5}\u{06F6}\u{06F7}\u{06F8}\u{06F9}"
+            ),
+            "0123456789"
+        );
+    }
+
+    #[test]
+    fn rejects_zero_width_bidi_and_non_ascii_digit_obfuscated_spam() {
+        for s in [
+            // Zero-width obfuscated OTP
+            "O\u{200B}T\u{200C}P 123456 for txn of Rs 500",
+            "Your O\u{200D}T\u{FEFF}P is 928301",
+            // BiDi control obfuscated promo / cashback
+            "c\u{200E}ashback up to Rs 100 on your first UPI payment",
+            "\u{202E}pre-approved\u{202C} loan of Rs 50,000. Apply now.",
+            "cl\u{061C}aim your reward of Rs 500\u{202A}",
+            // Arabic-Indic and Persian-digit OTPs
+            "OTP\u{06F1}\u{06F2}\u{06F3}\u{06F4}\u{06F5}\u{06F6} for txn at Amazon",
+            "Use code \u{0664}\u{0668}\u{0662}\u{0669} for your payment of Rs 999",
+            "O\u{200B}TP\u{06F1}\u{06F2}\u{06F3}\u{06F4} for Rs 1000",
+        ] {
+            assert!(is_non_transaction(s), "{s}");
         }
     }
 }

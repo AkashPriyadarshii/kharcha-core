@@ -31,11 +31,13 @@ pub fn is_promotional_sender(sender: &str) -> bool {
 const KNOWN_BANK_CODES: &[&str] = &[
     // Indian banks & payment banks
     "AIRBNK",
+    "ATMSBI",
     "AUBANK",
     "AXISB",
     "AXISBK",
     "BANDHAN",
     "BARODA",
+    "BOBSMS",
     "BOBTXN",
     "BOIBNK",
     "BOIIND",
@@ -104,8 +106,11 @@ const KNOWN_BANK_CODES: &[&str] = &[
     "SARASWAT",
     "SARASWATBANK",
     "SARBNK",
+    "SBIBNK",
     "SBIINB",
+    "SBIOTP",
     "SBIUPI",
+    "SBYONO",
     "SCBANK",
     "SIBBANK",
     "SIBSMS",
@@ -309,6 +314,105 @@ pub fn sender_trust_class(sender: &str) -> &'static str {
     "commercial"
 }
 
+/// Typed sender trust classification for v0.4 callers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum SenderTrust {
+    Bank,
+    Commercial,
+    Untrusted,
+}
+
+/// Typed wrapper around `sender_trust_class`.
+pub fn sender_trust_class_v2(sender: &str) -> SenderTrust {
+    match sender_trust_class(sender) {
+        "bank" => SenderTrust::Bank,
+        "commercial" => SenderTrust::Commercial,
+        _ => SenderTrust::Untrusted,
+    }
+}
+
+/// Source category for an Android notification package name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum NotificationSource {
+    Upi,
+    Bank,
+    Card,
+    Wallet,
+    Ecommerce,
+}
+
+/// Maps known Android payment/bank/ecommerce package names to a source class.
+pub fn notification_source(package: &str) -> Option<NotificationSource> {
+    let p = package.trim().to_ascii_lowercase();
+    match p.as_str() {
+        "com.google.android.apps.nbu.paisa.user"
+        | "com.phonepe.app"
+        | "net.one97.paytm"
+        | "in.org.npci.upiapp"
+        | "in.amazon.mshop.android.shopping.pay"
+        | "com.naviapp"
+        | "com.whatsapp" => Some(NotificationSource::Upi),
+        "com.snapwork.hdfc"
+        | "com.csam.icici.bank.imobile"
+        | "com.sbi.lotusintouch"
+        | "com.axis.mobile"
+        | "com.msf.kbank.mobile"
+        | "com.idfcfirstbank.optimus"
+        | "com.bob.mobilebanking"
+        | "com.jupiter.app" => Some(NotificationSource::Bank),
+        "com.dreamplug.androidapp" | "com.onecard.app" | "indwin.c3.shareapp" => {
+            Some(NotificationSource::Card)
+        }
+        "com.mobikwik_new" | "com.freecharge.android" => Some(NotificationSource::Wallet),
+        "in.amazon.mshop.android.shopping"
+        | "com.flipkart.android"
+        | "com.application.zomato"
+        | "in.swiggy.android"
+        | "com.ubercab" => Some(NotificationSource::Ecommerce),
+        _ => None,
+    }
+}
+
+/// Normalizes a DLT sender header or app package name to a canonical uppercase
+/// lookup key.
+///
+/// Strips an optional 2-char alphanumeric TRAI DLT operator/circle prefix
+/// (`AD-`, `VM-`, `JX-`, etc.) and an optional trailing DLT category suffix
+/// (`-S`, `-T`, `-P`, `-G`), trims whitespace, and uppercases. Bare senders and
+/// app package names are left intact (trimmed and uppercased).
+pub fn canonical_sender_key(sender: &str) -> String {
+    let mut s = sender.trim();
+    let bytes = s.as_bytes();
+    if bytes.len() > 3
+        && bytes[2] == b'-'
+        && bytes[0].is_ascii_alphanumeric()
+        && bytes[1].is_ascii_alphanumeric()
+    {
+        s = &s[3..];
+    }
+    let bytes = s.as_bytes();
+    if bytes.len() > 2
+        && bytes[bytes.len() - 2] == b'-'
+        && matches!(
+            bytes[bytes.len() - 1].to_ascii_uppercase(),
+            b'S' | b'T' | b'P' | b'G'
+        )
+    {
+        s = &s[..bytes.len() - 2];
+    }
+    s.to_ascii_uppercase()
+}
+
+/// Lightweight OTP check using keyword matching (no second regex engine).
+pub fn contains_otp(text: &str) -> bool {
+    let lc = text.to_ascii_lowercase();
+    lc.contains("otp")
+        || lc.contains("one time password")
+        || lc.contains("one-time password")
+        || lc.contains("verification code")
+        || lc.contains("do not share")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -341,11 +445,35 @@ mod tests {
         assert!(is_known_bank_sender("AD-HDFCBK-S"));
         assert!(is_known_bank_sender("VM-ICICIB-T"));
         assert!(is_known_bank_sender("JD-SBIUPI-S"));
+        assert!(is_known_bank_sender("JX-BOBSMS-S"));
+        assert!(is_known_bank_sender("AD-ATMSBI-S"));
+        assert!(is_known_bank_sender("AD-SBYONO-S"));
+        assert!(is_known_bank_sender("AX-SBIOTP-S"));
         assert!(is_known_bank_sender("KOTAKB"));
         assert!(is_known_bank_sender("AX-AMEXIN-S"));
         assert!(is_known_bank_sender("CHASE"));
         assert!(is_known_bank_sender("EMIRATESNBD"));
         assert!(!is_known_bank_sender("AD-MYNTRA-P"));
         assert!(!is_known_bank_sender(""));
+    }
+
+    #[test]
+    fn canonicalizes_dlt_and_bare_senders() {
+        assert_eq!(canonical_sender_key("AD-HDFCBK-S"), "HDFCBK");
+        assert_eq!(canonical_sender_key("VM-HDFCBK-T"), "HDFCBK");
+        assert_eq!(canonical_sender_key("  jx-hdfcbk-p "), "HDFCBK");
+        assert_eq!(canonical_sender_key("JD-GOVTIN-G"), "GOVTIN");
+        assert_eq!(canonical_sender_key("HDFCBK"), "HDFCBK");
+        assert_eq!(canonical_sender_key(" hdfcbk "), "HDFCBK");
+        assert_eq!(canonical_sender_key("AD-HDFCBK"), "HDFCBK");
+        assert_eq!(canonical_sender_key("HDFCBK-S"), "HDFCBK");
+        assert_eq!(
+            canonical_sender_key("com.google.android.apps.nbu.paisa.user"),
+            "COM.GOOGLE.ANDROID.APPS.NBU.PAISA.USER"
+        );
+        assert_eq!(canonical_sender_key("AD-FOO-X"), "FOO-X");
+        assert_eq!(canonical_sender_key("   "), "");
+        assert_eq!(canonical_sender_key(""), "");
+        assert_eq!(canonical_sender_key("AD-"), "AD-");
     }
 }

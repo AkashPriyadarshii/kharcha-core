@@ -4,7 +4,9 @@
 //! payment out. Ports of `lib/core/*` (Dart) + `GenericUpiParser.kt` +
 //! the `insertCaptured` dedupe rules.
 
+pub mod banks;
 pub mod categorize;
+pub mod currency;
 pub mod dedupe;
 pub mod dlt;
 pub mod engine;

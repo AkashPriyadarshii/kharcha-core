@@ -4,15 +4,12 @@
 //! authority: `payment` here is exactly what `engine::parse` returns, so
 //! `parse_capture` parity is structural (see ffi wrapper test).
 
-use crate::engine::{ParsedTransaction, parse};
+use crate::engine::ParsedTransaction;
 use crate::non_transaction::{
     has_secret_context, is_bill_notice_only, is_non_transaction, is_prospective_refund,
     is_upcoming_notice, strip_strong_promo_sentences,
 };
-use crate::parser::{
-    ParseSignals, extract_card_bill, has_card_context, has_explicit_currency_amount,
-    parse_upi_notification_detailed,
-};
+use crate::parser::{extract_card_bill, has_card_context, has_explicit_currency_amount};
 
 /// Structured outcome of one capture. `kind` is a closed set:
 /// `debit` | `credit` | `card_bill` | `upcoming` | `financial_unparsed` |
@@ -62,6 +59,41 @@ pub struct CardBillExtract {
     pub bank_name: Option<String>,
 }
 
+/// Input channel for v0.4 capture parsing.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
+pub enum CaptureChannel {
+    Sms,
+    Notification {
+        package: String,
+        title: String,
+        big_text: String,
+    },
+    SharedText,
+    Email {
+        from: String,
+        subject: String,
+    },
+    Manual,
+}
+
+/// Controls what `parse_capture_outcome_v2` returns in `evidence_snippet`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum EvidencePolicy {
+    Off,
+    RedactedOnly,
+    Full,
+}
+
+/// Structured input for `parse_capture_outcome_v2`.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct CaptureInputV2 {
+    pub body: String,
+    pub sender: String,
+    pub timestamp_ms: i64,
+    pub channel: CaptureChannel,
+    pub evidence_policy: EvidencePolicy,
+}
+
 /// Hard cap for the evidence snippet, in Unicode scalars (§1c).
 pub const MAX_SNIPPET_CHARS: usize = 120;
 
@@ -91,11 +123,24 @@ fn bare_with_info(
 /// at most 120 Unicode scalars, no ellipsis. Any secret context drops it
 /// to `None` — never a partial scrub. The flag reports whether secret
 /// context was found in either the original or normalized text.
+fn redact_snippet(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for c in s.chars() {
+        if c.is_ascii_digit() {
+            out.push('*');
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
 fn evidence_snippet(text: &str) -> (Option<String>, bool) {
-    if has_secret_context(text) {
+    let zw_clean = crate::non_transaction::strip_invisible_and_normalize_digits(text);
+    if has_secret_context(text) || has_secret_context(&zw_clean) {
         return (None, true);
     }
-    let collapsed: String = text
+    let collapsed: String = zw_clean
         .chars()
         .filter(|c| !c.is_control() || c.is_whitespace())
         .collect::<String>()
@@ -108,6 +153,62 @@ fn evidence_snippet(text: &str) -> (Option<String>, bool) {
     let snippet =
         (!collapsed.is_empty()).then(|| collapsed.chars().take(MAX_SNIPPET_CHARS).collect());
     (snippet, false)
+}
+
+/// Channel-aware v0.4 outcome parser with `EvidencePolicy` support.
+/// For `Notification`, merges `title + body + big_text` (handles title-only
+/// alerts such as GPay `"₹150 paid to Chai"` / `"Tap to view."`).
+pub fn parse_outcome_v2(input: &CaptureInputV2) -> ParseOutcome {
+    let (effective_body, effective_sender) = match &input.channel {
+        CaptureChannel::Notification {
+            package,
+            title,
+            big_text,
+        } => {
+            let mut parts: Vec<&str> = Vec::new();
+            if !title.trim().is_empty() {
+                parts.push(title.trim());
+            }
+            if !input.body.trim().is_empty() {
+                parts.push(input.body.trim());
+            }
+            if !big_text.trim().is_empty() && big_text.trim() != input.body.trim() {
+                parts.push(big_text.trim());
+            }
+            let sender = if input.sender.trim().is_empty() {
+                package.as_str()
+            } else {
+                input.sender.as_str()
+            };
+            (parts.join(" "), sender.to_string())
+        }
+        CaptureChannel::Email { from, subject } => {
+            let mut parts: Vec<&str> = Vec::new();
+            if !subject.trim().is_empty() {
+                parts.push(subject.trim());
+            }
+            if !input.body.trim().is_empty() {
+                parts.push(input.body.trim());
+            }
+            let sender = if input.sender.trim().is_empty() {
+                from.as_str()
+            } else {
+                input.sender.as_str()
+            };
+            (parts.join(" "), sender.to_string())
+        }
+        _ => (input.body.clone(), input.sender.clone()),
+    };
+
+    let mut out = parse_outcome(&effective_body, &effective_sender, input.timestamp_ms);
+    match input.evidence_policy {
+        EvidencePolicy::Off => out.evidence_snippet = None,
+        EvidencePolicy::RedactedOnly => {
+            out.evidence_snippet = out.evidence_snippet.map(|s| redact_snippet(&s));
+        }
+        EvidencePolicy::Full => {}
+    }
+    out
 }
 
 /// Classifies one capture. Order is load-bearing (memo §1b): oversize /
@@ -125,10 +226,8 @@ pub fn parse_outcome(sms_body: &str, sender: &str, timestamp_ms: i64) -> ParseOu
         return bare("non_financial", 1.0, vec!["promotional_sender"]);
     }
 
-    if let Some(payment) = parse(sms_body, sender, timestamp_ms) {
-        let signals: ParseSignals = parse_upi_notification_detailed(sms_body)
-            .map(|(_, s)| s)
-            .unwrap_or_default();
+    if let Some((payment, signals)) = crate::engine::parse_detailed(sms_body, sender, timestamp_ms)
+    {
         let p = &payment.payment;
         let uncorroborated =
             p.merchant == "Unknown" && p.account_mask.is_none() && p.balance_paise.is_none();

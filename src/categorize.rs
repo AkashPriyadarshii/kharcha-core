@@ -78,6 +78,31 @@ fn word_match(haystack: &str, needle: &str) -> bool {
     })
 }
 
+/// Returns `true` for empty strings or generic channel/placeholder merchant
+/// labels that should not be treated as a real counterparty name.
+pub fn is_placeholder_merchant(merchant: &str) -> bool {
+    matches!(
+        merchant.trim().to_ascii_lowercase().as_str(),
+        "" | "unknown"
+            | "upi"
+            | "neft"
+            | "imps"
+            | "rtgs"
+            | "atm"
+            | "pos"
+            | "cash"
+            | "card"
+            | "fund transfer"
+            | "transfer"
+            | "self transfer"
+            | "self-transfer"
+            | "bank"
+            | "payment"
+            | "na"
+            | "n/a"
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -126,5 +151,42 @@ mod tests {
             categorize("zomato ub", &with_long).unwrap().category_id,
             Some(7)
         );
+    }
+
+    #[test]
+    fn detects_placeholder_merchants() {
+        for p in [
+            "",
+            "   ",
+            "Unknown",
+            "UPI",
+            "  neft ",
+            "IMPS",
+            "rtgs",
+            "ATM",
+            "POS",
+            "cash",
+            "CARD",
+            "Fund Transfer",
+            "transfer",
+            "Self Transfer",
+            "self-transfer",
+            "bank",
+            "Payment",
+            "NA",
+            "n/a",
+        ] {
+            assert!(is_placeholder_merchant(p), "expected placeholder: {p:?}");
+        }
+        for m in [
+            "Zomato",
+            "Swiggy Instamart",
+            "ATM Pharmacy",
+            "UPI Mart",
+            "Bank of India",
+            "Ravi Kirana",
+        ] {
+            assert!(!is_placeholder_merchant(m), "unexpected placeholder: {m:?}");
+        }
     }
 }

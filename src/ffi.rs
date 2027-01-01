@@ -22,7 +22,11 @@ use crate::{
     RuleMatch, SmartRule, TxRow,
     categorize::categorize as categorize_core,
     categorize::normalize_merchant,
-    dedupe::decide_capture as decide_capture_core,
+    dedupe::{
+        CaptureCandidate, decide_capture as decide_capture_core,
+        decide_capture_batch as decide_capture_batch_core,
+        dedupe_window_ms as dedupe_window_ms_core,
+    },
     engine,
     filter::TransactionFilter,
     money::parse_amount_paise,
@@ -107,6 +111,37 @@ pub fn parse_captures(items: Vec<CaptureInput>) -> Vec<Option<ParsedTransaction>
         .map(|i| (i.body.as_str(), i.sender.as_str(), i.timestamp_ms))
         .collect();
     engine::parse_batch(&batch)
+}
+
+#[uniffi::export]
+pub fn dedupe_window_ms() -> i64 {
+    dedupe_window_ms_core()
+}
+
+#[uniffi::export]
+pub fn check_capture_batch(
+    candidates: Vec<CaptureCandidate>,
+    existing: Vec<ExistingRow>,
+) -> Vec<CaptureDecision> {
+    if !vec_ok(&candidates) {
+        return Vec::new();
+    }
+    if !vec_ok(&existing)
+        || candidates
+            .iter()
+            .any(|c| c.upi_ref.as_deref().is_some_and(|r| !text_ok(r)))
+        || existing
+            .iter()
+            .any(|r| r.upi_ref.as_deref().is_some_and(|u| !text_ok(u)))
+    {
+        return vec![
+            CaptureDecision::Skip {
+                backfill_ref: false,
+            };
+            candidates.len()
+        ];
+    }
+    decide_capture_batch_core(&candidates, &existing)
 }
 
 #[uniffi::export]
@@ -213,6 +248,83 @@ pub fn sender_trust_class(sender: String) -> String {
 }
 
 #[uniffi::export]
+pub fn sender_trust_class_v2(sender: String) -> crate::dlt::SenderTrust {
+    if !text_ok(&sender) {
+        return crate::dlt::SenderTrust::Untrusted;
+    }
+    crate::dlt::sender_trust_class_v2(&sender)
+}
+
+#[uniffi::export]
+pub fn notification_source(package: String) -> Option<crate::dlt::NotificationSource> {
+    if !text_ok(&package) {
+        return None;
+    }
+    crate::dlt::notification_source(&package)
+}
+
+#[uniffi::export]
+pub fn contains_otp(text: String) -> bool {
+    if !text_ok(&text) {
+        return false;
+    }
+    crate::dlt::contains_otp(&text)
+}
+
+#[uniffi::export]
+pub fn detect_currency(text: String) -> String {
+    if !text_ok(&text) {
+        return "INR".to_string();
+    }
+    crate::currency::detect_currency(&text).to_string()
+}
+
+#[uniffi::export]
+pub fn detect_fx_pair(text: String) -> Option<Vec<String>> {
+    if !text_ok(&text) {
+        return None;
+    }
+    crate::currency::detect_fx_pair(&text).map(|(a, b)| vec![a.to_string(), b.to_string()])
+}
+
+#[uniffi::export]
+pub fn minor_unit_decimals(currency: String) -> u8 {
+    if !text_ok(&currency) {
+        return 2;
+    }
+    crate::currency::minor_unit_decimals(&currency)
+}
+
+#[uniffi::export]
+pub fn parse_capture_outcome_v2(
+    input: crate::outcome::CaptureInputV2,
+) -> crate::outcome::ParseOutcome {
+    let channel_ok = match &input.channel {
+        crate::outcome::CaptureChannel::Notification {
+            package,
+            title,
+            big_text,
+        } => text_ok(package) && text_ok(title) && text_ok(big_text),
+        crate::outcome::CaptureChannel::Email { from, subject } => {
+            text_ok(from) && text_ok(subject)
+        }
+        _ => true,
+    };
+    if !text_ok(&input.body) || !text_ok(&input.sender) || !channel_ok {
+        return crate::outcome::ParseOutcome {
+            kind: "non_financial".to_string(),
+            payment: None,
+            card_bill: None,
+            confidence: 1.0,
+            review_reasons: vec!["oversize".to_string()],
+            info_reasons: vec![],
+            evidence_snippet: None,
+        };
+    }
+    crate::outcome::parse_outcome_v2(&input)
+}
+
+#[uniffi::export]
 pub fn apply_smart_rules(merchant: String, rules: Vec<SmartRule>) -> Option<RuleMatch> {
     fn opt_ok(s: &Option<String>) -> bool {
         s.as_deref().is_none_or(text_ok)
@@ -230,6 +342,27 @@ pub fn apply_smart_rules(merchant: String, rules: Vec<SmartRule>) -> Option<Rule
         return None;
     }
     crate::rules::apply_smart_rules(&merchant, &rules)
+}
+
+#[uniffi::export]
+pub fn builtin_smart_rules() -> Vec<SmartRule> {
+    crate::rules::builtin_smart_rules()
+}
+
+#[uniffi::export]
+pub fn evaluate_user_rules(
+    rules: Vec<crate::rules::UserRule>,
+    tx: crate::rules::RuleTx,
+) -> Option<crate::rules::UserRuleMatch> {
+    if !vec_ok(&rules)
+        || !text_ok(&tx.merchant)
+        || !text_ok(&tx.payment_method)
+        || !text_ok(&tx.sender)
+        || tx.note.as_deref().is_some_and(|n| !text_ok(n))
+    {
+        return None;
+    }
+    crate::rules::evaluate_user_rules(&rules, &tx)
 }
 
 #[uniffi::export]

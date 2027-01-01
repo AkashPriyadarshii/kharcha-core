@@ -17,12 +17,16 @@
 - Card bill amount labels reject bare numeric dates while still accepting anchored bare amounts.
 - Evidence snippets are suppressed when secret context appears in either the original body or the normalized text.
 
-## v1.0.7 Wave Core (2026-12-13, branch `fix/v107-core`, unpushed)
+## v0.3.0 Baseline & v1.0.7 Wave Core (MERGED on `main` at `b5ed7dd`)
 
+- PR #2 (`fix/audit-high-med`), PR #3 (`fix/v107-core`), and PR #4 (`fix/release-v0.3.0-notes`) are all **MERGED** on `main` (`b5ed7dd`).
+- **v0.3.0 released** with `kharcha_core-arm64-v8a.so`, `kharcha_core-x86_64.so`, and `kharcha_core.kt`.
 - Crate `0.2.0 → 0.3.0`; `Cargo.lock` committed for reproducible `.so` builds. No `panic = "abort"` (would break UniFFI `catch_unwind`).
 - C1 credited-to-biller direction fix · C2 `direction_ambiguous`/`reversal` staged info signals · C3 sender-trust booking gate (untrusted → `financial_unparsed`) · C4 BOB tagging + truncation/fragment signals + Airtel pair + failed-vs-reversed corpus · C5 FFI caps on all String/Vec exports · C6 lazy lowercase in promo guard · C7 additive `parse_capture_outcomes` batch FFI.
 - Measured (local): `cargo test` **406 passed, 0 failed** (374 base + 32 new); clippy clean (see `scratch/wave-core-handoff.md` for the reviewer packet).
-- Pending app integration (not core): regenerate Kotlin bindings + rebuild `.so` pair from this branch, consumer wiring. Pair-suppression dedupe hard-skip deferred pending corpus discriminator.
+- **v0.4 local wave (`feat/v0.4-core`, uncommitted→local commit, no push)**: T1 dedupe authority (`dedupe_window_ms`, `SkipDeleted`, `check_capture_batch`), T2 unified user-rule engine (`evaluate_user_rules`, `builtin_smart_rules`), T3 channel model (`CaptureChannel`, `parse_capture_outcome_v2`, `notification_source`, `contains_otp`, `SenderTrust`), T4 evidence policy (`EvidencePolicy`, zero-width secret suppression), T5 edge tests, T6 perf hygiene (`timing_probes` 12/12), T7 docs sync; modular `src/banks/` registry (`big_banks`, `fintech_cards`, `regional_banks`, `global_banks` — 187 banks/rails, exact-core `resolve_bank_from_sender` replacing substring matching), `src/currency.rs` (36 ISO codes + `0/2/3`-decimal `.000` handling, Swiss `'`, NBSP, leading-dot, `uppercaseOnlyCodes`, `detect_currency_with_hint`, FFI exports), W1 BiDi/zero-width + Arabic/Persian digit normalizer, real SMS (`sms_dump.txt`) & export (`kharcha-export.{csv,json}`) fixes, and scouted non-txn traps.
+- Measured (local, `feat/v0.4-core`): `cargo test --quiet` **507 passed, 0 failed** (`v0.3.0`: 411 → **+96 new tests**); `cargo clippy --all-targets -- -D warnings` exit 0; `cargo fmt --check` exit 0; `python scripts/test_validators.py` 5/5 OK.
+- Pending app integration (not core): consumer wiring for v0.4 exports + `.so` / `.kt` rebuild + sync together. Pair-suppression dedupe hard-skip deferred pending corpus discriminator.
 
 - Card bill due dates retain commas inside month-first dates such as August 25, 2026. Other clause separators still stop date extraction.
 
@@ -54,7 +58,7 @@ Card bill extraction keeps the due date when a separate sentence starts with “
 
 <!-- coderabbit-ai-generated-section:v1:321820f6571e7f13ce1bbfa4af27bcb1b5fcbe9ea102bfc37e1930ae7bd3f9cc -->
 
-**v0.2.0 crate (Cargo.toml), latest git tag `v0.2.0` (`af2e27e`, verified local `git tag -l` + remote `git ls-remote --tags origin`).** `edition = "2024"`, `[profile.release]` tuned for mobile UniFFI (`opt-level = "z"`, `lto = true`, `codegen-units = 1`, `strip = true`, `overflow-checks = true`). Direct deps: `regex` 1, `uniffi` 0.33.0 (Kotlin/Swift bridge); `proptest` 1.12 dev-only. `overflow-checks = true` is set in `[profile.release]` (K4 partial). Measured `cargo test` (2026-12-10, local): **258 passed, 0 failed** (36+0+11+18+22+50+9+16+49+6+29+12+0 across test binaries; +18 is wave-3 `tests/k2_1c_bypasses.rs`, +22 is `tests/k2_1d_bypasses.rs`). FFI exports: **18** (`#[uniffi::export]` in `src/ffi.rs`). Clippy/fmt clean at last verification.
+**v0.3.0 crate (Cargo.toml), released on `main` (`b5ed7dd`, PRs #2/#3/#4 merged; artifacts: `kharcha_core-arm64-v8a.so`, `kharcha_core-x86_64.so`, `kharcha_core.kt`).** `edition = "2024"`, `[profile.release]` tuned for mobile UniFFI (`opt-level = "z"`, `lto = true`, `codegen-units = 1`, `strip = true`, `overflow-checks = true`). Direct deps: `regex` 1, `uniffi` 0.33.0 (Kotlin/Swift bridge); `proptest` 1.12 dev-only. `overflow-checks = true` is set in `[profile.release]` (K4 partial). Measured `cargo test` (2026-12-10, local, historical v0.2.0 baseline): **258 passed, 0 failed** (superseded by 406 on v0.3.0). FFI exports: **20** (`#[uniffi::export]` in `src/ffi.rs`; +2 over v0.2.0's 18). Clippy/fmt clean at last verification.
 
 Contextual amount fallback skips bill figures using their original message offsets and can still select a later unprefixed amount. The parity corpus covers both cases.
 
@@ -115,7 +119,7 @@ Own-account transfer detection now checks ownership at the masked destination ac
 
 <!-- /coderabbit-ai-generated:v1 -->
 
-Pending (not claimed landed): consumer DB v7 + card-bill UI wiring in `kharcha` (blocked on the owner privacy decision re SMS evidence on booked transactions); fuzz CI proof (above); rebuild/sync consumer `.so` + regenerated Kotlin bindings as needed per FFI/behavior change; final device loop on user go. (`ParseOutcome`/K2-2 and `extract_card_bill` have landed in `kharcha-core`.)
+Pending (not claimed landed): fuzz CI proof (above); rebuild/sync consumer `.so` + regenerated Kotlin bindings as needed per v0.4 FFI/behavior change; final device loop on user go. (Consumer ships DB v7; `ParseOutcome`/K2-2 and `extract_card_bill` have landed in `kharcha-core`.)
 
 Better-than-parents bets shipped:
 - `engine::parse(sms, sender, ts)` — single entry, sender-aware dispatch shape
@@ -138,7 +142,7 @@ Better-than-parents bets shipped:
 ## Next up (needs "go" per slice)
 
 1. **Structured `ParseOutcome`/K2-2 + card-bill extraction (core landed)** — `parse_outcome` (`src/outcome.rs`) and `extract_card_bill` (`src/parser.rs`) are landed in `kharcha-core` (`tests/k2_2_outcomes.rs`, `tests/k2_2_card_bill.rs`).
-2. **DB v7 + consumer card-bill wiring (native B)** — blocked on the owner privacy decision re SMS evidence on booked transactions; not landed in the consumer snapshot.
+2. **DB v7 + consumer card-bill wiring (native B)** — superseded: consumer ships DB v7.
 3. **cargo-fuzz CI proof** — first GitHub `ubuntu-latest` CI run after owner-approved push (scaffold landed; WSL Ubuntu local cargo-fuzz regression PASS — nightly 1.102, clang 21, cargo-fuzz 0.13.2, `CARGO_BUILD_JOBS=2`, corpus replay exit 0, cov 8692; `.wslconfig` 2 GB/2 CPU/1 GB swap written, applies on next restart; CI still unverified until push).
 4. **FFI/bindings discipline** — after any FFI shape change: rebuild `.so` (arm64 + x86_64 as needed), regenerate Kotlin bindings with uniffi-bindgen 0.33.0, copy pair into kharcha module together. kharcha-core is a vendored sibling repo (hash-sync gated), not a git submodule.
 5. v1.x: bank backends behind `engine::parse` (specific-first dispatch, written fresh).
