@@ -42,7 +42,9 @@ pub struct ParseOutcome {
     /// `non_financial`, `oversize`, `promotional_sender`).
     pub review_reasons: Vec<String>,
     /// Informational codes with no confidence deduction and no review
-    /// flag: `bounce_charge_only`, `secret_context`.
+    /// flag: `bounce_charge_only`, `secret_context`, `direction_ambiguous`,
+    /// `reversal`, `merchant_truncated_suspect`, `balance_fragment_suspect`
+    /// (staged signals, v1.0.7: measured before any review gate).
     pub info_reasons: Vec<String>,
     pub evidence_snippet: Option<String>,
 }
@@ -114,7 +116,9 @@ fn evidence_snippet(text: &str) -> (Option<String>, bool) {
 /// classified bill → upcoming (incl. prospective refund) → financial →
 /// non-financial.
 pub fn parse_outcome(sms_body: &str, sender: &str, timestamp_ms: i64) -> ParseOutcome {
-    if sms_body.len() > crate::engine::MAX_BODY_BYTES {
+    if sms_body.len() > crate::engine::MAX_BODY_BYTES
+        || sender.len() > crate::engine::MAX_BODY_BYTES
+    {
         return bare("non_financial", 1.0, vec!["oversize"]);
     }
     if crate::dlt::is_promotional_sender(sender) {
@@ -145,6 +149,24 @@ pub fn parse_outcome(sms_body: &str, sender: &str, timestamp_ms: i64) -> ParseOu
         }
         if signals.emi_bounce_charge {
             info_reasons.push("bounce_charge_only".to_string());
+        }
+        if signals.direction_ambiguous {
+            info_reasons.push("direction_ambiguous".to_string());
+        }
+        if signals.reversal_wording {
+            info_reasons.push("reversal".to_string());
+        }
+        if signals.merchant_truncated_suspect {
+            info_reasons.push("merchant_truncated_suspect".to_string());
+        }
+        // BOB fragment shape (C4): a tiny balance (< Rs 10) booked beside
+        // a tiny amount (<= Rs 1) is suspected balance-fragment capture.
+        // A genuine Rs 1 credit with a real balance never trips this.
+        if let Some(balance) = p.balance_paise
+            && balance < 1000
+            && p.amount_paise <= 100
+        {
+            info_reasons.push("balance_fragment_suspect".to_string());
         }
         let (snippet, secret_context) = evidence_snippet(sms_body);
         if secret_context {
@@ -203,4 +225,24 @@ pub fn parse_outcome(sms_body: &str, sender: &str, timestamp_ms: i64) -> ParseOu
         return bare("financial_unparsed", 0.5, vec!["unparsed_financial"]);
     }
     bare("non_financial", 1.0, vec!["non_financial"])
+}
+
+/// Batch drain for structured outcomes (v1.0.7 C7): one call, order kept,
+/// kinds (incl. `card_bill`) preserved per item — unlike the legacy
+/// `engine::parse_batch`, whose `Option<ParsedTransaction>` cannot express
+/// them. Caps mirror `engine::parse_batch`: items past
+/// `MAX_BATCH_ITEMS` come back as `non_financial`/`oversize` (length
+/// preserved, documented) without being parsed.
+pub fn parse_outcomes_batch(items: &[(&str, &str, i64)]) -> Vec<ParseOutcome> {
+    items
+        .iter()
+        .take(crate::engine::MAX_BATCH_ITEMS)
+        .map(|(body, sender, ts)| parse_outcome(body, sender, *ts))
+        .chain(
+            items
+                .iter()
+                .skip(crate::engine::MAX_BATCH_ITEMS)
+                .map(|_| bare("non_financial", 1.0, vec!["oversize"])),
+        )
+        .collect()
 }

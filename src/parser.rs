@@ -54,6 +54,18 @@ pub(crate) struct ParseSignals {
     pub fallback_merchant: bool,
     /// EMI-bounce path: only the separately debited bounce charge booked.
     pub emi_bounce_charge: bool,
+    /// Both verb families present (receive + spend); direction was
+    /// resolved by override priority, not by a single verb. Staged
+    /// info-only in v1.0.7 (no confidence deduction, no `needs_review`
+    /// change) so frequency can be measured before any review gate.
+    pub direction_ambiguous: bool,
+    /// `reversed`/`reversal` wording in a completed money-in. Staged
+    /// info-only (`reversal` info_reason); no new outcome kind.
+    pub reversal_wording: bool,
+    /// Merchant came from bank narration at a bank-side cut length
+    /// (12–16 chars, e.g. "Bihar School Exa"). Info-only in v1.0.7:
+    /// genuine short merchants exist, so this never gates booking.
+    pub merchant_truncated_suspect: bool,
 }
 
 macro_rules! static_re {
@@ -235,7 +247,14 @@ static_re!(
     // Slice E: filler words after the keyword ("limit is …", "Balance
     // available …") still mark the following figure as limit/balance, never
     // the transaction amount. Real footers ("Avl Lmt: …") are unaffected.
-    r"\b(?:bal|balance|avl[ \t\n\x0B\f\r]*(?:bal|balance|lmt|limit)|available[ \t\n\x0B\f\r]*(?:credit[ \t\n\x0B\f\r]*limit|bal|balance|limit)|avail[ \t\n\x0B\f\r]*lmt|clr[ \t\n\x0B\f\r]*bal|net[ \t\n\x0B\f\r]*bal|limit|credit[ \t\n\x0B\f\r]*limit|outstanding[ \t\n\x0B\f\r]+amount|total[ \t\n\x0B\f\r]+outstanding[ \t\n\x0B\f\r]+amount|outstanding|total[ \t\n\x0B\f\r]+outstanding|total[ \t\n\x0B\f\r]+due|amount[ \t\n\x0B\f\r]+due|amount[ \t\n\x0B\f\r]+payable|payable[ \t\n\x0B\f\r]+amount|minimum[ \t\n\x0B\f\r]+due|min[ \t\n\x0B\f\r]+due|total[ \t\n\x0B\f\r]+bill[ \t\n\x0B\f\r]+amount[ \t\n\x0B\f\r]+of|bill[ \t\n\x0B\f\r]+amount[ \t\n\x0B\f\r]+of|total[ \t\n\x0B\f\r]+bill[ \t\n\x0B\f\r]+amount|bill[ \t\n\x0B\f\r]+amount)(?:[ \t\n\x0B\f\r]+(?:is|was|remaining|available))?[ \t\n\x0B\f\r:=-]*$"
+    // C4 (BOB reconstructions): filler between the balance label and its
+    // figure may carry an "as on <date>" clause ("Balance as on date …",
+    // "closing balance as on 18-Sep-26 is …") or an opening parenthesis
+    // ("Bal (INR …)"), both of which previously let the balance figure
+    // win as the transaction amount. Filler words stay narrow (is/was/
+    // remaining/available/as-on…) so a genuine amount after a balance
+    // mention ("balance debited by Rs 500") is never swallowed.
+    r"\b(?:bal|balance|avl[ \t\n\x0B\f\r]*(?:bal|balance|lmt|limit)|available[ \t\n\x0B\f\r]*(?:credit[ \t\n\x0B\f\r]*limit|bal|balance|limit)|avail[ \t\n\x0B\f\r]*lmt|clr[ \t\n\x0B\f\r]*bal|net[ \t\n\x0B\f\r]*bal|limit|credit[ \t\n\x0B\f\r]*limit|outstanding[ \t\n\x0B\f\r]+amount|total[ \t\n\x0B\f\r]+outstanding[ \t\n\x0B\f\r]+amount|outstanding|total[ \t\n\x0B\f\r]+outstanding|total[ \t\n\x0B\f\r]+due|amount[ \t\n\x0B\f\r]+due|amount[ \t\n\x0B\f\r]+payable|payable[ \t\n\x0B\f\r]+amount|minimum[ \t\n\x0B\f\r]+due|min[ \t\n\x0B\f\r]+due|total[ \t\n\x0B\f\r]+bill[ \t\n\x0B\f\r]+amount[ \t\n\x0B\f\r]+of|bill[ \t\n\x0B\f\r]+amount[ \t\n\x0B\f\r]+of|total[ \t\n\x0B\f\r]+bill[ \t\n\x0B\f\r]+amount|bill[ \t\n\x0B\f\r]+amount)(?:[ \t\n\x0B\f\r]+(?:is|was|remaining|available|as[ \t\n\x0B\f\r]+(?:on|of)(?:[ \t\n\x0B\f\r]+(?:date|[0-9]{1,2}-[A-Za-z]{3,9}-[0-9]{2,4}|[0-9]{1,2}/[0-9]{1,2}/[0-9]{2,4}))?))*[ \t\n\x0B\f\r:=(-]*$"
 );
 // --- K2-2 §2 card-bill extraction -------------------------------------------
 // Anchored-only figures for bill-notice messages (outcome kind `card_bill`):
@@ -1333,6 +1352,13 @@ static_re!(
     r"(?:bal|balance|balance[ \t\n\x0B\f\r]*available|avl[ \t\n\x0B\f\r]*(?:bal|balance|lmt|limit)|available[ \t\n\x0B\f\r]*(?:credit[ \t\n\x0B\f\r]*limit|bal|balance|limit)|curr[ \t\n\x0B\f\r]*bal|ledger[ \t\n\x0B\f\r]*bal|closing[ \t\n\x0B\f\r]*bal|eff[ \t\n\x0B\f\r]*avl[ \t\n\x0B\f\r]*bal|clr[ \t\n\x0B\f\r]*bal|avail[ \t\n\x0B\f\r]*lmt|avl[ \t\n\x0B\f\r]*limit|outstanding|total[ \t\n\x0B\f\r]*bal|lite[ \t\n\x0B\f\r]*bal|remaining[ \t\n\x0B\f\r]+(?:upi[ \t\n\x0B\f\r]+lite[ \t\n\x0B\f\r]+)?bal(?:ance)?|avl[ \t\n\x0B\f\r]*credit[ \t\n\x0B\f\r]*line)[^0-9]*?(?:₹|Rs\.?|INR)?[ \t\n\x0B\f\r]*([0-9,]+(?:\.[0-9]{1,2})?)"
 );
 static_re!(
+    BAL_AS_ON_RE,
+    // C4: "closing balance as on 18-Sep-26 is Rs 19,400.00" — BAL_RE's
+    // gap stops at the date's digits and tags the day-of-month as the
+    // balance. This long form consumes the as-on date first.
+    r"(?:bal|balance|closing[ \t\n\x0B\f\r]+bal(?:ance)?|available[ \t\n\x0B\f\r]+bal(?:ance)?)[ \t\n\x0B\f\r]+as[ \t\n\x0B\f\r]+(?:on|of)[ \t\n\x0B\f\r]+(?:date|[0-9]{1,2}-[A-Za-z]{3,9}-[0-9]{2,4}|[0-9]{1,2}/[0-9]{1,2}/[0-9]{2,4})[ \t\n\x0B\f\r]+(?:is|was)?[ \t\n\x0B\f\r:=-]*(?:₹|Rs\.?|INR)?[ \t\n\x0B\f\r]*([0-9,]+(?:\.[0-9]{1,2})?)"
+);
+static_re!(
     UPI_CIRCLE_RE,
     r"(?:by delegated user|payment made by)[ \t\n\x0B\f\r]+([A-Za-z0-9_][A-Za-z0-9 ]{1,40}?)[ \t\n\x0B\f\r]+(?:at|to)[ \t\n\x0B\f\r]+([A-Za-z0-9_][A-Za-z0-9 &.\-_@]{1,60}?)(?:[ \t\n\x0B\f\r]*(?:\.|,)|[ \t\n\x0B\f\r]+(?:on|via|Ref|UTR|Circle|at|Avail|Avl)|$)"
 );
@@ -1365,6 +1391,12 @@ static_re!(
     r"(?:credited|deposited|added)[ \t\n\x0B\f\r]+(?:to|in|into)[ \t\n\x0B\f\r]+(?:your[ \t\n\x0B\f\r]+)?(?:a\/c|acct|account|wallet|balance)"
 );
 static_re!(
+    REVERSED_TO_ACCT_RE,
+    // C4: completed reversal landing in the user's own account, even when
+    // spend words ("payment failed…", "withdrawn…failed") precede it.
+    r"(?:reversed|reversal)[ \t\n\x0B\f\r]+(?:to|in|into)[ \t\n\x0B\f\r]+(?:your[ \t\n\x0B\f\r]+)?(?:a\/c|acct|account|wallet|balance)"
+);
+static_re!(
     PAYMENT_RECEIVED_FROM_RE,
     r"(?:payment|amount|money|\b)[ \t\n\x0B\f\r]*received[ \t\n\x0B\f\r]+(?:(?:(?:rs\.?|inr|₹)[ \t\n\x0B\f\r]*[0-9,.]+|[0-9,.]+)[ \t\n\x0B\f\r]+)?from\b"
 );
@@ -1383,6 +1415,72 @@ static_re!(
 
 fn group(caps: &Captures<'_>, i: usize) -> Option<String> {
     caps.get(i).map(|m| m.as_str().to_string())
+}
+
+/// True when the text credits money TO a named merchant/biller instead of
+/// to the user's own account (v1.0.7 C1, scout F2): "credited to
+/// JioAutoPay", but not "credited to your account/wallet", "credited to
+/// A/c …", "credited to Credit Card …", or "credited to you".
+/// Refund/cashback/reversal wording vetoes the guard — genuine refunds
+/// credit the user even when worded merchant-side. Input is `lower`
+/// (already-lowercased message), so this is plain substring work.
+fn credited_to_non_account_target(lower: &str) -> bool {
+    if lower.contains("refund") || lower.contains("cashback") || lower.contains("revers") {
+        return false;
+    }
+    // Account-ish target tokens: any of these within the first few tokens
+    // after "to" means the money lands in the user's own account/wallet/card.
+    const ACCOUNT_TOKENS: &[&str] = &[
+        "a/c",
+        "acct",
+        "account",
+        "wallet",
+        "balance",
+        "card",
+        "credit",
+        "savings",
+        "current",
+        "bank",
+        "you",
+        "beneficiary",
+    ];
+    for kw in [
+        "credited to ",
+        "credited into ",
+        "credited in ",
+        "deposited to ",
+        "added to ",
+        "added in ",
+    ] {
+        for (idx, _) in lower.match_indices(kw) {
+            let after = &lower[idx + kw.len()..];
+            let mut rest = after.trim_start();
+            // "to your Paytm wallet" / "to the account": skip possessives.
+            while let Some(stripped) = rest
+                .strip_prefix("your ")
+                .or_else(|| rest.strip_prefix("the "))
+            {
+                rest = stripped.trim_start();
+            }
+            let accountish = rest
+                .split(|c: char| !(c.is_ascii_alphanumeric() || c == '/'))
+                .filter(|t| !t.is_empty())
+                .take(4)
+                .any(|t| ACCOUNT_TOKENS.contains(&t))
+                // "Deposited to Axis Bank ••••4321": a bullet mask right
+                // after the target also marks the user's own account.
+                || rest.chars().take(40).any(|c| c == '•' || c == '●');
+            if !accountish
+                && rest
+                    .chars()
+                    .next()
+                    .is_some_and(|c| c.is_ascii_alphanumeric())
+            {
+                return true;
+            }
+        }
+    }
+    false
 }
 
 fn is_match(re: &Regex, text: &str) -> bool {
@@ -2033,7 +2131,16 @@ pub(crate) fn parse_upi_notification_detailed(text: &str) -> Option<(ParsedPayme
         && !lower.contains("credited with")
         && !lower.contains("refund")
         && !lower.contains("cashback");
+    // "Rs 931.51 credited to JioAutoPay" (v1.0.7 C1): the money went TO a
+    // merchant/biller, not INTO the user's account. RECEIVE_RE hits
+    // "credited" and CREDITED_TO_ACCT_RE misses (no a/c|account|wallet
+    // target), so with no spend verb the `!has_spend` branch below booked
+    // phantom income. A non-account "credited to <name>" target is
+    // spend-side. Refund/cashback/reversal wording vetoes this guard:
+    // genuine refunds DO credit (to an account, or worded merchant-side).
+    let credited_to_biller = credited_to_non_account_target(&lower);
     let is_income = !is_biller_receipt
+        && !credited_to_biller
         && has_receive
         && (!has_spend
             || lower.contains("paid you")
@@ -2043,6 +2150,7 @@ pub(crate) fn parse_upi_notification_detailed(text: &str) -> Option<(ParsedPayme
             || lower.contains("cashback added")
             || is_match(&CREDIT_TO_YOU_RE, clean)
             || is_match(&CREDITED_TO_ACCT_RE, clean)
+            || is_match(&REVERSED_TO_ACCT_RE, clean)
             || lower.contains("credited with")
             || lower.contains("refund")
             || is_match(&PAYMENT_RECEIVED_FROM_RE, clean)
@@ -2131,12 +2239,17 @@ pub(crate) fn parse_upi_notification_detailed(text: &str) -> Option<(ParsedPayme
     }
 
     // Bank narration first: "UPI/DR/123456789012/SWIGGY".
+    let mut narration_merchant = false;
     if let Some(caps) = captures(&BANK_NARRATION_RE, clean) {
         upi_ref = group(&caps, 1);
         if let Some(bm) = group(&caps, 2)
             && !bm.is_empty()
         {
-            merchant = Some(clean_merchant(&bm));
+            let cand = clean_merchant(&bm);
+            if cand != "Unknown" {
+                merchant = Some(cand);
+                narration_merchant = true;
+            }
         }
     }
 
@@ -2300,7 +2413,9 @@ pub(crate) fn parse_upi_notification_detailed(text: &str) -> Option<(ParsedPayme
                 continue;
             }
             let window_start = clean.floor_char_boundary(m.start().saturating_sub(30));
-            let window_end = clean.ceil_char_boundary((m.end() + 30).min(clean.len()));
+            // saturating_add keeps this panic-free even if the 16KB input cap
+            // is ever lifted; min() clamps to a valid end boundary.
+            let window_end = clean.ceil_char_boundary(m.end().saturating_add(30).min(clean.len()));
             let window = span_of(clean, window_start, window_end).to_lowercase();
             if !window.contains("ref")
                 && !window.contains("utr")
@@ -2314,8 +2429,10 @@ pub(crate) fn parse_upi_notification_detailed(text: &str) -> Option<(ParsedPayme
         }
     }
 
-    // 5. Balance extraction (e.g. "Avail Bal: Rs 10000").
-    let balance_paise = group1(&BAL_RE, clean)
+    // 5. Balance extraction (e.g. "Avail Bal: Rs 10000"). The as-on-date
+    // long form wins over BAL_RE (its digit gap would tag the date).
+    let balance_paise = group1(&BAL_AS_ON_RE, clean)
+        .or_else(|| group1(&BAL_RE, clean))
         .filter(|s| !s.is_empty())
         .and_then(|raw_bal| parse_amount_paise(Some(&raw_bal.replace(',', ""))));
 
@@ -2399,6 +2516,11 @@ pub(crate) fn parse_upi_notification_detailed(text: &str) -> Option<(ParsedPayme
     let needs_review = used_contextual_amount
         || used_fallback_merchant
         || (merchant == "Unknown" && account_mask.is_none() && balance_paise.is_none());
+    // C4: bank narration truncated at the bank's cut boundary. Only the
+    // narration source carries this signal; the 12–16 char band is where
+    // bank-side cuts land ("Bihar School Exa"), and it stays info-only.
+    let merchant_truncated_suspect =
+        narration_merchant && (12..=16).contains(&merchant.chars().count());
     Some((
         ParsedPayment {
             amount_paise,
@@ -2419,6 +2541,9 @@ pub(crate) fn parse_upi_notification_detailed(text: &str) -> Option<(ParsedPayme
             contextual_amount: used_contextual_amount,
             fallback_merchant: used_fallback_merchant,
             emi_bounce_charge,
+            direction_ambiguous: has_receive && has_spend,
+            reversal_wording: lower.contains("reversed") || lower.contains("reversal"),
+            merchant_truncated_suspect,
         },
     ))
 }
@@ -2444,6 +2569,10 @@ fn esc(s: &str) -> String {
             '\t' => o.push_str("\\t"),
             '\u{08}' => o.push_str("\\b"),
             '\u{0C}' => o.push_str("\\f"),
+            // JSON-legal raw, but U+2028/U+2029 are line terminators in
+            // pre-ES2019 JS string literals and break naive JSONL/JS embeds.
+            '\u{2028}' => o.push_str("\\u2028"),
+            '\u{2029}' => o.push_str("\\u2029"),
             c if (c as u32) < 0x20 => o.push_str(&format!("\\u{:04x}", c as u32)),
             c => o.push(c),
         }

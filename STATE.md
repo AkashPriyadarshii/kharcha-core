@@ -17,6 +17,13 @@
 - Card bill amount labels reject bare numeric dates while still accepting anchored bare amounts.
 - Evidence snippets are suppressed when secret context appears in either the original body or the normalized text.
 
+## v1.0.7 Wave Core (2026-12-13, branch `fix/v107-core`, unpushed)
+
+- Crate `0.2.0 → 0.3.0`; `Cargo.lock` committed for reproducible `.so` builds. No `panic = "abort"` (would break UniFFI `catch_unwind`).
+- C1 credited-to-biller direction fix · C2 `direction_ambiguous`/`reversal` staged info signals · C3 sender-trust booking gate (untrusted → `financial_unparsed`) · C4 BOB tagging + truncation/fragment signals + Airtel pair + failed-vs-reversed corpus · C5 FFI caps on all String/Vec exports · C6 lazy lowercase in promo guard · C7 additive `parse_capture_outcomes` batch FFI.
+- Measured (local): `cargo test` **406 passed, 0 failed** (374 base + 32 new); clippy clean (see `scratch/wave-core-handoff.md` for the reviewer packet).
+- Pending app integration (not core): regenerate Kotlin bindings + rebuild `.so` pair from this branch, consumer wiring. Pair-suppression dedupe hard-skip deferred pending corpus discriminator.
+
 - Card bill due dates retain commas inside month-first dates such as August 25, 2026. Other clause separators still stop date extraction.
 
 <!-- /coderabbit-ai-generated:v1 -->

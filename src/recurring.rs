@@ -72,12 +72,18 @@ pub fn detect_recurring(txns: &[RecurringInput]) -> Vec<RecurringSubscription> {
         let avg_days = i64::try_from(sum_days / (intervals.len() as i128)).unwrap_or(i64::MAX);
 
         if let Some((cadence, step_ms)) = classify_cadence(avg_days) {
-            let last_ts = *timestamps.last().unwrap();
+            // len >= 2 was checked above; the let-else keeps this panic-free
+            // even if that guard is ever refactored away.
+            let Some(&last_ts) = timestamps.last() else {
+                continue;
+            };
             out.push(RecurringSubscription {
                 merchant: display_merchant,
                 amount_paise,
                 cadence,
-                occurrences: timestamps.len() as u32,
+                // Truncation-safe: >u32::MAX rows collapse to the wire max
+                // instead of wrapping to a small/zero count.
+                occurrences: u32::try_from(timestamps.len()).unwrap_or(u32::MAX),
                 last_timestamp_ms: last_ts,
                 next_expected_ms: last_ts.saturating_add(step_ms),
             });

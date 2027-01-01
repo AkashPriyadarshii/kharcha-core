@@ -25,7 +25,7 @@ pub use engine::{ParsedTransaction, parse, parse_batch};
 pub use filter::{TransactionFilter, TxRow};
 pub use money::parse_amount_paise;
 pub use non_transaction::is_non_transaction;
-pub use outcome::{CardBillExtract, ParseOutcome, parse_outcome};
+pub use outcome::{CardBillExtract, ParseOutcome, parse_outcome, parse_outcomes_batch};
 pub use parser::{ParsedPayment, encode_inbox_line, parse_upi_notification};
 pub use recurring::{Cadence, RecurringInput, RecurringSubscription, detect_recurring};
 pub use rules::{RuleCondition, RuleMatch, SmartRule, apply_smart_rules};

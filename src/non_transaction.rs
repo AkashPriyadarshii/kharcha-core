@@ -756,6 +756,84 @@ pub fn is_non_transaction(text: &str) -> bool {
     if is_emi_failed_charge {
         return false;
     }
+    // C4: a failed attempt followed by a COMPLETED reversal to the user's
+    // own account is real money-in (the reversal leg), not a failed
+    // transaction. Requires a failure word, an unnegated/unprospected
+    // `reversed`/`reversal`, and an own-account target — promo copy
+    // ("cashback reversed to your wallet. Claim now") has neither the
+    // failure word nor (usually) the account target, and stays gated.
+    let has_failed_word = [
+        "failed",
+        "declined",
+        "unsuccessful",
+        "cancelled",
+        "canceled",
+        "aborted",
+        "rejected",
+    ]
+    .iter()
+    .any(|w| tokens.contains(w));
+    let has_completed_reversal = has_completed_word(&lc, &["reversed", "reversal"])
+        && (lc.contains("to your account") || lc.contains("to your a/c"));
+    if has_failed_word && has_completed_reversal {
+        return false;
+    }
+    // Conditional reward / fee-reversal marketing quotes money that moves
+    // only IF the user acts ("100% cashback up to Rs 100 on your first UPI
+    // transaction", "Earn Rs 50 cashback when you complete 3 payments",
+    // "Spend Rs 2,00,000 this quarter and get the annual fee reversed").
+    // These are offer ceilings/thresholds, not completed payments, and the
+    // parser's amount+direction fallback otherwise books them (even as
+    // income via "reversed"). Reject only when the WHOLE message has no
+    // completed money verb, so a mixed message ("Paid Rs 150 on Swiggy.
+    // Earn up to Rs 20 cashback...") keeps its real payment sentence.
+    // Prospective wording ("cashback will be credited") is also caught by
+    // the upcoming gates below.
+    let reward_topic = lc.contains("cashback")
+        || lc.contains("cash back")
+        || tokens.contains(&"reward")
+        || tokens.contains(&"rewards")
+        || tokens.contains(&"bonus")
+        || tokens.contains(&"voucher")
+        || (lc.contains("fee") && (lc.contains("reversed") || lc.contains("reversal")));
+    let marketing_shape = lc.contains("up to")
+        || lc.contains('%')
+        || lc.contains("offer")
+        || lc.contains("t&c")
+        || lc.contains("terms and conditions")
+        || tokens.contains(&"earn")
+        || tokens.contains(&"claim")
+        || tokens.contains(&"won")
+        || lc.contains("when you")
+        || lc.contains("after you")
+        || lc.contains("on completing")
+        || lc.contains("targeted")
+        || lc.contains("valid till")
+        || lc.contains("valid until")
+        || lc.contains("use code")
+        || lc.contains("discount")
+        || (tokens.contains(&"spend") && tokens.contains(&"get"));
+    if reward_topic
+        && marketing_shape
+        && !has_completed_word(
+            &lc,
+            &[
+                "paid",
+                "debited",
+                "sent",
+                "spent",
+                "transferred",
+                "withdrawn",
+                "charged",
+                "credited",
+                "received",
+                "refunded",
+                "deposited",
+            ],
+        )
+    {
+        return true;
+    }
     if has_hold_state(&lc) && !has_settled_verb(&lc) {
         return true;
     }
