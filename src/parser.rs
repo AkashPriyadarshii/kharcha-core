@@ -2413,7 +2413,9 @@ pub(crate) fn parse_upi_notification_detailed(text: &str) -> Option<(ParsedPayme
                 continue;
             }
             let window_start = clean.floor_char_boundary(m.start().saturating_sub(30));
-            let window_end = clean.ceil_char_boundary((m.end() + 30).min(clean.len()));
+            // saturating_add keeps this panic-free even if the 16KB input cap
+            // is ever lifted; min() clamps to a valid end boundary.
+            let window_end = clean.ceil_char_boundary(m.end().saturating_add(30).min(clean.len()));
             let window = span_of(clean, window_start, window_end).to_lowercase();
             if !window.contains("ref")
                 && !window.contains("utr")
@@ -2567,6 +2569,10 @@ fn esc(s: &str) -> String {
             '\t' => o.push_str("\\t"),
             '\u{08}' => o.push_str("\\b"),
             '\u{0C}' => o.push_str("\\f"),
+            // JSON-legal raw, but U+2028/U+2029 are line terminators in
+            // pre-ES2019 JS string literals and break naive JSONL/JS embeds.
+            '\u{2028}' => o.push_str("\\u2028"),
+            '\u{2029}' => o.push_str("\\u2029"),
             c if (c as u32) < 0x20 => o.push_str(&format!("\\u{:04x}", c as u32)),
             c => o.push(c),
         }
