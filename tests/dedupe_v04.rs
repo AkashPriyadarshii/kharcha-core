@@ -64,7 +64,7 @@ fn deleted_row_cases() {
         CaptureDecision::Insert
     );
 
-    // 4. deleted-outside-window still blocks on matching ref or hash
+    // 4. deleted-outside-window blocks matching ref, allows fresh ref-less hash repeat
     let ex_old = vec![row(Some("REF999"), 10_000, false, 1_000, true, Some(99))];
     assert_eq!(
         check_capture(
@@ -86,7 +86,7 @@ fn deleted_row_cases() {
             Some(99),
             ex_old
         ),
-        CaptureDecision::SkipDeleted
+        CaptureDecision::Insert
     );
 
     // 5. deleted-diff-amount still blocks on matching ref or hash

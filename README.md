@@ -9,7 +9,7 @@
 
   <a href="https://github.com/AkashPriyadarshii/kharcha-core/releases"><img src="https://img.shields.io/github/v/release/AkashPriyadarshii/kharcha-core?style=flat-square&color=0A6B4D&label=release" alt="Release"></a>
   <a href="https://github.com/AkashPriyadarshii/kharcha-core/blob/main/LICENSE"><img src="https://img.shields.io/badge/license-MIT-0A6B4D?style=flat-square" alt="License"></a>
-  <a href="https://github.com/AkashPriyadarshii/kharcha-core/actions"><img src="https://img.shields.io/badge/tests-503%20passing-0A6B4D?style=flat-square" alt="Tests"></a>
+  <a href="https://github.com/AkashPriyadarshii/kharcha-core/actions"><img src="https://img.shields.io/badge/tests-507%20passing-0A6B4D?style=flat-square" alt="Tests"></a>
   <a href="https://www.rust-lang.org/"><img src="https://img.shields.io/badge/rust-2024%20edition-0A6B4D?style=flat-square" alt="Rust"></a>
   <a href="https://crates.io/crates/kharcha-core"><img src="https://img.shields.io/crates/v/kharcha-core?style=flat-square&color=0A6B4D" alt="crates.io"></a>
   <a href="https://crates.io/crates/kharcha-core"><img src="https://img.shields.io/crates/d/kharcha-core?style=flat-square&color=0A6B4D" alt="downloads"></a>
@@ -72,11 +72,11 @@ cargo build --release
 
 ## Measured Verification
 
-All checks below are measured on `feat/v0.4-core` (**503 passed, 0 failed**, `cargo clippy --all-targets -- -D warnings` clean, `cargo fmt --check` clean, `python scripts/test_validators.py` 5/5 OK):
+All checks below are measured on `feat/v0.4-core` (**507 passed, 0 failed**, `cargo clippy --all-targets -- -D warnings` clean, `cargo fmt --check` clean, `python scripts/test_validators.py` 5/5 OK):
 
 | Suite / Command | Result |
 |---|---|
-| `cargo test --quiet` | **503 passed, 0 failed** (lib + parity + notifications + v0.4 suites) |
+| `cargo test --quiet` | **507 passed, 0 failed** (lib + parity + notifications + v0.4 suites) |
 | `cargo clippy --all-targets -- -D warnings` | **0 warnings (exit 0)** |
 | `cargo fmt --check` | **exit 0** |
 | `python scripts/test_validators.py` | **5 passed, 0 failed** |

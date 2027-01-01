@@ -74,3 +74,24 @@ fn preserves_vpa_starting_with_x() {
     assert_eq!(tx.payment.amount_paise, 25_000);
     assert_ne!(tx.payment.merchant, "Unknown");
 }
+
+#[test]
+fn real_debits_with_loan_or_loyalty_footer_still_book() {
+    for (sender, body, amt) in [
+        (
+            "AD-HDFCBK-S",
+            "Rs 5,000 debited from A/c XX1234 towards Personal Loan EMI. Ref 634212345620",
+            500_000,
+        ),
+        (
+            "VM-HDFCBK-S",
+            "Rs 500 spent on HDFC Card XX1234 at Swiggy. You earned 10 cash points.",
+            50_000,
+        ),
+    ] {
+        let out = parse_outcome(body, sender, 1_700_000_000_000);
+        let tx = out.payment.expect("real debit must not be dropped");
+        assert_eq!(tx.payment.amount_paise, amt);
+        assert!(!tx.payment.is_income);
+    }
+}

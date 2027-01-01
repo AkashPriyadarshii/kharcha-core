@@ -211,7 +211,7 @@ static_re!(
 static_re!(
     ACCOUNT_MASK_RE,
     concat!(
-        r"(?:a/c|acct|account|ac|card|credit card|debit card|bank)",
+        r"(?:a/c|acct|account|\bac\b|card|credit card|debit card|bank)",
         r"(?:[ \t\n\x0B\f\r]*no\.?|[ \t\n\x0B\f\r]*number)?",
         r"(?:[ \t\n\x0B\f\r]*ending[ \t\n\x0B\f\r]*(?:in|with))?",
         r"[ \t\n\x0B\f\r]*(?:(?:x|X|\*|•|●|-)[ \t]*)*([0-9]{3,18})\b"

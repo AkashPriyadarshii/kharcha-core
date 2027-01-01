@@ -39,7 +39,7 @@ fn non_bill_pattern() -> &'static Regex {
             r#"otp[0-9]*\b|motp\b|totp\b|one[- \t\n\x0B\f\r]+time[- \t\n\x0B\f\r]+(?:password|passcode)|passcode|verification code|verification pin|security code|secret code|secret pin|2fa code|confirmation code|transaction password|do not share|never share|"#,
             r#"is your code|your code is|auth code|use code [0-9]|pin for txn|"#,
             // 4. Marketing promos, Loan offers, Rewards, Gamification, Lottery, Referral & Investment spam
-            r#"pre-approved|pre approved|loan offer|apply for loan|instant loan|personal loan of|personal loan|"#,
+            r#"pre-approved|pre approved|loan offer|apply for loan|instant loan of|personal loan of|"#,
             r#"eligible for .*?(?:loan|credit)|loan sanctioned|approved loan|get a loan|quick cash|instant cash|"#,
             r#"zero paperwork|instant disbursal|"#,
             r#"convert (?:your )?(?:recent )?(?:spend|purchase|bill)|convert to emi|into (?:easy )?emis?|into [0-9]+ (?:easy )?emis|"#,
@@ -90,7 +90,7 @@ fn non_bill_pattern() -> &'static Regex {
             r#"sms alerts? will be sent|"#,
             r#"to avoid charges|avoid penalty|maintain (?:minimum|average) (?:monthly )?balance|"#,
             r#"spend summary|monthly spend summary|weekly spend summary|total spent this (?:month|week|year)|you have spent (?:[^.\r\n]|\.[0-9]){0,60} this (?:month|week|year)|"#,
-            r#"paid too much|coupon worth|cash points|welcome bonus|welcome cash|can be credited|recharged|"#,
+            r#"paid too much|coupon worth|"#,
             r#"cheque (?:[^\r\n]){0,80} returned unpaid|"#,
             r#"not processed as bill already paid|auto[- ]?debit (?:[^\r\n]){0,60} not processed|"#,
             r#"logged in from|login alert|device registered|pin reset|linked successfully"#,
@@ -261,15 +261,32 @@ fn is_edge_non_tx_sentence(lc: &str) -> bool {
                 || lc.contains("worth"))
             && !lc.contains("purchase")
             && !lc.contains("bought");
+    let has_loan_ad_signal = lc.contains("offer")
+        || lc.contains("apply")
+        || lc.contains("up to")
+        || lc.contains("eligible")
+        || lc.contains("avail")
+        || lc.contains("approved loan");
     let is_pre_approved_loan = lc.contains("pre-approved")
         || lc.contains("pre approved")
         || lc.contains("preapproved")
         || (lc.contains("loan")
+            && has_loan_ad_signal
             && (lc.contains("loan offer")
                 || lc.contains("instant loan")
                 || lc.contains("personal loan")
                 || lc.contains("approved loan")));
-    is_emi_invite || is_ipo_asba_hold || is_voucher_delivery || is_pre_approved_loan
+    let is_loyalty_promo = lc.contains("cash points")
+        || lc.contains("welcome bonus")
+        || lc.contains("welcome cash")
+        || lc.contains("can be credited")
+        || lc.contains("recharged")
+        || lc.contains("subscription credited");
+    is_emi_invite
+        || is_ipo_asba_hold
+        || is_voucher_delivery
+        || is_pre_approved_loan
+        || is_loyalty_promo
 }
 
 fn has_completed_fee_debit(text: &str) -> bool {

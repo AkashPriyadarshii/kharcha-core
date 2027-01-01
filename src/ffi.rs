@@ -299,7 +299,18 @@ pub fn minor_unit_decimals(currency: String) -> u8 {
 pub fn parse_capture_outcome_v2(
     input: crate::outcome::CaptureInputV2,
 ) -> crate::outcome::ParseOutcome {
-    if !text_ok(&input.body) || !text_ok(&input.sender) {
+    let channel_ok = match &input.channel {
+        crate::outcome::CaptureChannel::Notification {
+            package,
+            title,
+            big_text,
+        } => text_ok(package) && text_ok(title) && text_ok(big_text),
+        crate::outcome::CaptureChannel::Email { from, subject } => {
+            text_ok(from) && text_ok(subject)
+        }
+        _ => true,
+    };
+    if !text_ok(&input.body) || !text_ok(&input.sender) || !channel_ok {
         return crate::outcome::ParseOutcome {
             kind: "non_financial".to_string(),
             payment: None,

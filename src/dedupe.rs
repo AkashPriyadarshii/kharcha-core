@@ -139,11 +139,14 @@ pub fn decide_capture(
     }
 
     // 1b. Deleted-row resurrection block (v0.4): soft-deleted row with same
-    // `upi_ref` (trim+NOCASE) or same valid `content_hash` (ignoring None/0)
-    // blocks re-capture regardless of window or amount.
+    // `upi_ref` (trim+NOCASE) blocks regardless of window; same valid
+    // `content_hash` (ignoring None/0) blocks only within `WINDOW_MS` so
+    // deleting one ref-less repeat never permanently silences future spends.
     if existing.iter().filter(|r| r.is_deleted).any(|r| {
         (cand.is_some() && ref_matches(r.upi_ref.as_deref(), cand))
-            || (cand_hash.is_some() && valid_hash(r.content_hash) == cand_hash)
+            || (cand_hash.is_some()
+                && valid_hash(r.content_hash) == cand_hash
+                && r.txn_ms.abs_diff(txn_ms) <= WINDOW_MS as u64)
     }) {
         return CaptureDecision::SkipDeleted;
     }
@@ -391,12 +394,17 @@ mod tests {
             ),
             CaptureDecision::Insert
         );
-        // Same hash on a soft-deleted row blocks resurrection (v0.4).
+        // Same hash on a soft-deleted row blocks within WINDOW_MS only,
+        // so deleting one ref-less repeat never silences future spends.
         let mut del = ex.clone();
         del[0].is_deleted = true;
         assert_eq!(
-            decide_capture(None, 45000, false, 100_000 + 3_600_000, Some(99), &del),
+            decide_capture(None, 45000, false, 100_000 + 60_000, Some(99), &del),
             CaptureDecision::SkipDeleted
+        );
+        assert_eq!(
+            decide_capture(None, 45000, false, 100_000 + 3_600_000, Some(99), &del),
+            CaptureDecision::Insert
         );
     }
 

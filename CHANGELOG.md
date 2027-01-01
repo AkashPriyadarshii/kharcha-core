@@ -3,6 +3,18 @@
 Discipline: dated section per tag BEFORE tagging. The release workflow fails
 the build when `Cargo.toml` version and tag disagree.
 
+## v0.4.0 — 2027-01-01
+
+- **Modular bank registry (`src/banks/`):** content-aware multi-parser dispatch across **187** commercial/PSU banks, payment banks, credit-card issuers, wallets, SFBs, regional/co-op banks, and global mobile-money rails (`big_banks`, `fintech_cards`, `regional_banks`, `global_banks`). Exact-core `resolve_bank_from_sender` replaces substring matching (eliminates `FEDEX`/`BOBBLE`/`KBANK->Kotak` spoofs).
+- **Multi-currency support (`src/currency.rs` + `src/ffi.rs`):** 36 ISO-4217 currencies and symbols, `0/2/3`-decimal `.000` handling (`IDR`/`VND`/`CLP` vs `KWD`/`BHD`/`OMR`), Swiss apostrophe and NBSP separators, leading-dot decimals, uppercase-only ISO collision guards, `detect_currency_with_hint`, and FFI exports (`detect_currency`, `detect_fx_pair`, `minor_unit_decimals`).
+- **v0.4 core wave (T1–T7):**
+  - Dedupe authority (`src/dedupe.rs`): `dedupe_window_ms()`, `CaptureDecision::SkipDeleted`, and `check_capture_batch()`.
+  - Unified user-rule engine (`src/rules.rs`): `builtin_smart_rules()` (`b1`–`b10`) and typed `UserRule` / `evaluate_user_rules()`.
+  - Channel model & evidence policy (`src/outcome.rs`, `src/dlt.rs`): `CaptureChannel`, `parse_capture_outcome_v2()`, `EvidencePolicy` (`Off`, `RedactedOnly`, `Full`), `SenderTrust`, `notification_source()` (24-package allowlist), `contains_otp()`, and `canonical_sender_key()`.
+  - Categorization guard (`src/categorize.rs`): `is_placeholder_merchant()`.
+- **BiDi, spam & real-world SMS hardening:** zero-width/BiDi & Arabic-Indic/Persian digit normalizer (`src/non_transaction.rs`), `BOBSMS` `Dr.`, `AX-AIRBNK-S` threshold notice, `TX-SWIGGY-S` refund ref notice, biller confirmation non-income guards, `Rs:` colon separator, `A/c XX XX 1234` spaced mask, `Avl Limit` pre-masking, `postpaid` guard, `with` trailing strip, `Avoid charges`, `Bank Account XXX`, `Mrs.` honorific, `AD-ATMSBI-S` terminal ID/txn ref, `AD-SBYONO-S` `ac`/`dt` stop-tokens, and `Cash Points`/`Welcome Bonus`/`can be credited`/`recharged!` traps.
+- **Release verification snapshot (2027-01-01):** `cargo test --quiet` **507 passed, 0 failed**; `cargo clippy --all-targets -- -D warnings` clean; `cargo fmt --check` clean; `python scripts/test_validators.py` 5/5 OK; **31 `#[uniffi::export]` functions**.
+
 ## v0.3.0 — 2027-01-01
 
 - **K1 regex migration (complete):** replaced `fancy-regex` with `regex = "1"` (lock 1.13.2). Rewrote lookaround-dependent parser patterns to linear-time `regex` equivalents while preserving corpus behavior; added `tests/timing_probes.rs` adversarial probes. No FFI shape change.

@@ -123,22 +123,12 @@ fn bare_with_info(
 /// at most 120 Unicode scalars, no ellipsis. Any secret context drops it
 /// to `None` — never a partial scrub. The flag reports whether secret
 /// context was found in either the original or normalized text.
-fn strip_zero_width(s: &str) -> String {
-    s.chars()
-        .filter(|c| !matches!(c, '\u{200B}' | '\u{200C}' | '\u{200D}' | '\u{FEFF}'))
-        .collect()
-}
-
 fn redact_snippet(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
-    let mut digit_run = 0usize;
     for c in s.chars() {
         if c.is_ascii_digit() {
-            digit_run += 1;
             out.push('*');
         } else {
-            let _ = digit_run;
-            digit_run = 0;
             out.push(c);
         }
     }
@@ -146,7 +136,7 @@ fn redact_snippet(s: &str) -> String {
 }
 
 fn evidence_snippet(text: &str) -> (Option<String>, bool) {
-    let zw_clean = strip_zero_width(text);
+    let zw_clean = crate::non_transaction::strip_invisible_and_normalize_digits(text);
     if has_secret_context(text) || has_secret_context(&zw_clean) {
         return (None, true);
     }
