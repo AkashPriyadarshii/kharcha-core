@@ -141,3 +141,48 @@ fn genuine_payment_still_books_after_promo_pack() {
     assert_eq!(p.payment.amount_paise, 129900);
     assert!(!p.payment.is_income);
 }
+
+#[test]
+fn mandate_created_future_debit_is_not_booked() {
+    let o = parse_outcome(
+        "Mandate created for Rs 499 for Netflix. Amount will be debited on 15-Nov-26.",
+        "VM-HDFCBK-T",
+        1_700_000_000_000,
+    );
+    assert!(
+        o.payment.is_none(),
+        "future mandate debit must not book: kind={} payment={:?}",
+        o.kind,
+        o.payment
+    );
+}
+
+#[test]
+fn debit_with_receipt_sent_to_you_stays_debit() {
+    let o = parse_outcome(
+        "Rs 500 debited from A/c XX1234. Receipt sent to you via email.",
+        "VM-HDFCBK-T",
+        1_700_000_000_000,
+    );
+    let p = o.payment.as_ref().expect("real debit must still book");
+    assert_eq!(p.payment.amount_paise, 50000);
+    assert!(
+        !p.payment.is_income,
+        "receipt sent to you must not flip debit to credit"
+    );
+}
+
+#[test]
+fn mandate_modified_and_instant_discount_are_not_booked() {
+    for body in [
+        "Your UPI AutoPay mandate for Rs 499 has been modified.",
+        "Get Rs 500 instant discount when you spend Rs 2,000 on HDFC card. T&C apply.",
+    ] {
+        let o = parse_outcome(body, "VM-HDFCBK-T", 1_700_000_000_000);
+        assert!(
+            o.payment.is_none(),
+            "should not book: kind={} body={body}",
+            o.kind
+        );
+    }
+}

@@ -110,7 +110,7 @@ static_re!(
 );
 static_re!(
     SPEND_RE,
-    r"\b(?:debited|paid|transferred|sent|spent|payment|txn|transaction|purchase|withdrawn|drawn|charged|deducted)\b"
+    r"\b(?:debited|paid|transferred|sent|spent|payment|txn|transaction|purchase|withdrawn|drawn|charged|deducted|dr\.?)\b"
 );
 static_re!(
     RECEIVE_RE,
@@ -144,13 +144,13 @@ static_re!(
     RECIPIENT_MERCHANT_RE,
     concat!(
         r"(?:spent on .*? at|(?:paid|payment|transferred|sent)[ \t\n\x0B\f\r]+(?:(?:₹|rs\.?|inr)[ \t\n\x0B\f\r]*[0-9,.]+[ \t\n\x0B\f\r]+)?(?:to|at|on)|paid to|transferred to|sent to|payment to|sent .{0,12}to|done at|\bto\b|\bat\b)[ \t\n\x0B\f\r]+",
-        r"([+A-Za-z0-9_][A-Za-z0-9 &.\-_@]{1,60}?)(?:,|\.|$|:|[ \t\n\x0B\f\r]+(?:of[ \t\n\x0B\f\r]*(?:₹|Rs\.?|INR|[0-9])|upi|ref|utr|trans|txn|bal|balance|on[ \t\n\x0B\f\r]+[0-9]|on[ \t\n\x0B\f\r]+[A-Za-z]|at[ \t\n\x0B\f\r]+[0-9]|money|into|via|bank|a/c|by|from|using|credited|debited|successful|is[ \t\n\x0B\f\r]+successful|was[ \t\n\x0B\f\r]+successful))",
+        r"([+A-Za-z0-9_][A-Za-z0-9 &.\-_@]{1,60}?)(?:,|\.|$|:|[ \t\n\x0B\f\r]+(?:of[ \t\n\x0B\f\r]*(?:₹|Rs\.?|INR|[0-9])|upi|ref|utr|trans|txn|bal|balance|on[ \t\n\x0B\f\r]+[0-9]|on[ \t\n\x0B\f\r]+[A-Za-z]|at[ \t\n\x0B\f\r]+[0-9]|money|into|via|bank|a/c|ac\b|dt\b|by|from|using|credited|debited|successful|is[ \t\n\x0B\f\r]+successful|was[ \t\n\x0B\f\r]+successful))",
     )
 );
 static_re!(
     FALLBACK_MERCHANT_RE,
     concat!(
-        r"(?:from|towards|for|debited (?:at|from))[ \t\n\x0B\f\r]+",
+        r"(?:from|towards|for|debited (?:at|from))[ \t\n\x0B\f\r]+(?:(?:mr\.|mrs\.|ms\.|dr\.)[ \t\n\x0B\f\r]+)?",
         r"([A-Za-z0-9_][A-Za-z0-9 &.\-_@]{1,60}?)(?:,|\.|$|:|[ \t\n\x0B\f\r]+(?:of[ \t\n\x0B\f\r]*(?:₹|Rs\.?|INR|[0-9])|upi|ref|utr|trans|txn|bal|balance|on[ \t\n\x0B\f\r]+[0-9]|on[ \t\n\x0B\f\r]+[A-Za-z]|at[ \t\n\x0B\f\r]+[0-9]|money|into|via|bank|a/c|by|from|using|credited|debited|successful|is[ \t\n\x0B\f\r]+successful|was[ \t\n\x0B\f\r]+successful))",
     )
 );
@@ -171,7 +171,7 @@ static_re!(
 );
 static_re!(
     UPI_REF_RE,
-    r"(?:upi[ \t\n\x0B\f\r]*ref(?:erence)?(?:[ \t\n\x0B\f\r]*no)?|\bupi\b|utr(?:[ \t\n\x0B\f\r]*no)?|rrn|ref(?:erence)?[ \t\n\x0B\f\r]*(?:id|no)?|trans(?:action)?[ \t\n\x0B\f\r]*id|txn[ \t\n\x0B\f\r]*id)[ \t\n\x0B\f\r]*[:#-]?[ \t\n\x0B\f\r]*([A-Za-z0-9]{8,32})"
+    r"(?:upi[ \t\n\x0B\f\r]*ref(?:erence)?(?:[ \t\n\x0B\f\r]*no)?|\bupi\b|utr(?:[ \t\n\x0B\f\r]*no)?|rrn|ref(?:erence)?[ \t\n\x0B\f\r]*(?:id|no)?|trans(?:action)?[ \t\n\x0B\f\r]*(?:id|number|no\.?)|txn[ \t\n\x0B\f\r]*id)[ \t\n\x0B\f\r]*[:#-]?[ \t\n\x0B\f\r]*([A-Za-z0-9]{8,32})"
 );
 static_re!(UPI_REF_BARE_RE, r"\b([0-9]{12})\b");
 static_re!(EMI_WORD_RE, r"\bEMI\b");
@@ -211,7 +211,7 @@ static_re!(
 static_re!(
     ACCOUNT_MASK_RE,
     concat!(
-        r"(?:a/c|acct|account|card|credit card|debit card|bank)",
+        r"(?:a/c|acct|account|ac|card|credit card|debit card|bank)",
         r"(?:[ \t\n\x0B\f\r]*no\.?|[ \t\n\x0B\f\r]*number)?",
         r"(?:[ \t\n\x0B\f\r]*ending[ \t\n\x0B\f\r]*(?:in|with))?",
         r"[ \t\n\x0B\f\r]*(?:x|X|\*|•|●|-)*[ \t\n\x0B\f\r]*([0-9]{3,18})\b"
@@ -241,6 +241,10 @@ static_re!(BULLET_MASK_RE, r"[•●]{2,}[ \t\n\x0B\f\r]*([0-9]{3,6})\b");
 static_re!(
     BANK_NAME_RE,
     r"\b(SBI|HDFC|ICICI|Axis|Kotak|PNB|BOB|IDFC|IndusInd|Yes Bank|Canara|Union Bank|Indian Bank|State Bank of India|Bank of Baroda|Paytm Payments Bank|Airtel Payments Bank|Jio Payments Bank|Federal Bank|South Indian Bank|Bank of India|IDBI|RBL|UCO|Indian Overseas|Karnataka Bank|Karur Vysya|AU Small Finance|Citi|HSBC|Standard Chartered|DBS)\b"
+);
+static_re!(
+    CREDIT_LIMIT_CLAUSE_RE,
+    r"\b(?:avl\.?|avail\.?|available)[ \t\n\x0B\f\r]+(?:(?:credit|cr\.?)[ \t\n\x0B\f\r]+)?(?:limit|lmt)\b(?:[ \t\n\x0B\f\r]+(?:is|was|remaining|remains?|updated[ \t\n\x0B\f\r]+to))?[ \t\n\x0B\f\r:=(-]*(?:(?:₹|Rs\.?|INR\.?)[ \t\n\x0B\f\r]*)?[0-9,]+(?:\.[0-9]{1,2})?(?:[ \t\n\x0B\f\r]*(?:₹|Rs\.?|INR\.?))?"
 );
 static_re!(
     BALANCE_PREFIX_RE,
@@ -1372,7 +1376,7 @@ static_re!(
 );
 static_re!(
     TRAILING_KEYWORD_RE,
-    r"[ \t\n\x0B\f\r]+(?:subscription|via|using|on|through|in|UPI|Ref|UTR|Bank|A/c|Account|Pv|Pvt|Ltd|Limited|is|was|successful|successfully)$"
+    r"[ \t\n\x0B\f\r]+(?:subscription|via|using|with|on|through|in|UPI|Ref|UTR|Bank|A/c|Account|Pv|Pvt|Ltd|Limited|is|was|successful|successfully)$"
 );
 static_re!(TRAILING_PUNCT_RE, r"[ \t\n\x0B\f\r.,:;/\-]+$");
 static_re!(
@@ -1380,11 +1384,15 @@ static_re!(
     // Audit + UPI-Number research: all-digit names are rejected EXCEPT 8–10
     // digits (UPI Number / mobile payee — the most common P2P format). Shorter
     // is a fragment, longer is an account/ref. Filter salutations and CTA fragments.
-    r"^(?:your|your a/c|your account|account|bank|upi|self|vpa|cashback|mrs\.?|mr\.?|ms\.?|dr\.?|dear|download(?:[ \t\n\x0B\f\r]+the)?|click(?:[ \t\n\x0B\f\r]+here)?|here|payment[ \t\n\x0B\f\r]+receipt|(?:[0-9]{1,7}|[0-9]{11,})|rs\.?.*|inr.*)$"
+    r"^(?:your|your a/c|your account|account|bank|bank[ \t\n\x0B\f\r]+account(?:[ \t\n\x0B\f\r]+x+)?|upi|self|vpa|cashback|avoid[ \t\n\x0B\f\r]+charges|mrs\.?|mr\.?|ms\.?|dr\.?|dear|download(?:[ \t\n\x0B\f\r]+the)?.*|click(?:[ \t\n\x0B\f\r]+here)?|here|payment[ \t\n\x0B\f\r]+receipt|continue[ \t\n\x0B\f\r]+enjoying.*|(?:[0-9]{1,7}|[0-9]{11,})|rs\.?.*|inr.*)$"
 );
 static_re!(
     CREDIT_TO_YOU_RE,
     r"(?:sent|paid|transferred|given|credited).{0,20}to you"
+);
+static_re!(
+    RECEIPT_SENT_TO_YOU_RE,
+    r"(?:receipt|invoice|statement|copy|alert|confirmation|link|otp|email|sms).{0,20}sent.{0,20}to you"
 );
 static_re!(
     CREDITED_TO_ACCT_RE,
@@ -1402,7 +1410,7 @@ static_re!(
 );
 static_re!(
     RECEIVED_BY_RE,
-    r"received[ \t\n\x0B\f\r]+(?:by|for|towards|at)\b"
+    r"received[ \t\n\x0B\f\r]+(?:by|for|towards|at|against)\b"
 );
 static_re!(
     REFUND_MERCHANT_RE,
@@ -2052,39 +2060,44 @@ pub(crate) fn parse_upi_notification_detailed(text: &str) -> Option<(ParsedPayme
     // anchors to the separately debited charge, excluding `was not debited`.
     let mut used_contextual_amount = false;
     let group1 = |re: &Regex, text: &str| captures(re, text).and_then(|c| group(&c, 1));
-
-    let first_group_in_span = |re: &Regex, span: (usize, usize)| {
-        captures(re, span_of(clean, span.0, span.1)).and_then(|c| group(&c, 1))
-    };
     let emi_bounce_charge = is_emi_bounce(clean);
     let raw = if emi_bounce_charge {
         find_emi_bounce_charge_amount(clean)
     } else {
+        // Pre-mask credit-limit clauses so fallback/contextual extractors
+        // never pick Avl Limit / Avail Lmt / Available Limit as txn amount.
+        let amount_text = replace_all(&CREDIT_LIMIT_CLAUSE_RE, clean, " ");
+        let amount_src = amount_text.as_str();
+        let amount_in_span = |re: &Regex, span: (usize, usize)| {
+            captures(re, span_of(amount_src, span.0, span.1)).and_then(|c| group(&c, 1))
+        };
         let mut raw: Option<String> = None;
-        for m in find_all(&AMOUNT_RE, clean) {
-            if !is_match(&BALANCE_PREFIX_RE, prefix_of(clean, m.start())) {
-                raw = first_group_in_span(&AMOUNT_RE, (m.start(), m.end()));
+        for m in find_all(&AMOUNT_RE, amount_src) {
+            if !is_match(&BALANCE_PREFIX_RE, prefix_of(amount_src, m.start())) {
+                raw = amount_in_span(&AMOUNT_RE, (m.start(), m.end()));
                 break;
             }
         }
         if raw.is_none() {
-            for m in find_all(&AMOUNT_TRAILING_RE, clean) {
-                if !is_match(&BALANCE_PREFIX_RE, prefix_of(clean, m.start())) {
-                    raw = first_group_in_span(&AMOUNT_TRAILING_RE, (m.start(), m.end()));
+            for m in find_all(&AMOUNT_TRAILING_RE, amount_src) {
+                if !is_match(&BALANCE_PREFIX_RE, prefix_of(amount_src, m.start())) {
+                    raw = amount_in_span(&AMOUNT_TRAILING_RE, (m.start(), m.end()));
                     break;
                 }
             }
         }
         if raw.as_deref().is_none_or(|s: &str| s.is_empty()) {
-            raw = CONTEXTUAL_AMOUNT_RE.captures_iter(clean).find_map(|c| {
-                // The amount starts after the contextual wording, which can
-                // itself be part of the prefix (e.g. "bill amount of").
-                let candidate = c.get(1)?;
-                if is_match(&BALANCE_PREFIX_RE, prefix_of(clean, candidate.start())) {
-                    return None;
-                }
-                group(&c, 2)
-            });
+            raw = CONTEXTUAL_AMOUNT_RE
+                .captures_iter(amount_src)
+                .find_map(|c| {
+                    // The amount starts after the contextual wording, which can
+                    // itself be part of the prefix (e.g. "bill amount of").
+                    let candidate = c.get(1)?;
+                    if is_match(&BALANCE_PREFIX_RE, prefix_of(amount_src, candidate.start())) {
+                        return None;
+                    }
+                    group(&c, 2)
+                });
             if raw.as_deref().is_some_and(|s: &str| !s.is_empty()) {
                 used_contextual_amount = true;
             }
@@ -2126,7 +2139,10 @@ pub(crate) fn parse_upi_notification_detailed(text: &str) -> Option<(ParsedPayme
     // Disambiguation: "debited" / "paid to" / "spent" takes priority over
     // cashback/refund mentions unless explicitly incoming.
     let is_biller_receipt = (lower.contains("payment receipt")
-        || (lower.contains("receipt") && (lower.contains("bill") || lower.contains("download"))))
+        || (lower.contains("receipt") && (lower.contains("bill") || lower.contains("download")))
+        || lower.contains("we have received a payment")
+        || (lower.contains("payment of")
+            && (lower.contains("has been received") || lower.contains("received against bill"))))
         && !is_match(&CREDITED_TO_ACCT_RE, clean)
         && !lower.contains("credited with")
         && !lower.contains("refund")
@@ -2148,7 +2164,7 @@ pub(crate) fn parse_upi_notification_detailed(text: &str) -> Option<(ParsedPayme
             || lower.contains("cashback credited")
             || lower.contains("cashback received")
             || lower.contains("cashback added")
-            || is_match(&CREDIT_TO_YOU_RE, clean)
+            || (is_match(&CREDIT_TO_YOU_RE, clean) && !is_match(&RECEIPT_SENT_TO_YOU_RE, clean))
             || is_match(&CREDITED_TO_ACCT_RE, clean)
             || is_match(&REVERSED_TO_ACCT_RE, clean)
             || lower.contains("credited with")
@@ -2386,6 +2402,15 @@ pub(crate) fn parse_upi_notification_detailed(text: &str) -> Option<(ParsedPayme
         }
     }
     let mut merchant = merchant.unwrap_or_else(|| "Unknown".to_string());
+    // Pure-digit 8-10 digit merchant names are only kept for UPI/P2P alerts
+    // (mobile/UPI-number payees), never for card terminal IDs after "done at".
+    let is_upi_or_p2p = lower.contains("upi") || lower.contains("p2p") || lower.contains("vpa");
+    if (8..=10).contains(&merchant.len())
+        && merchant.bytes().all(|b| b.is_ascii_digit())
+        && (!is_upi_or_p2p || lower.contains("done at"))
+    {
+        merchant = "Unknown".to_string();
+    }
     if !is_income
         && is_match(&ATM_WITHDRAWAL_RE, clean)
         && (merchant == "Unknown" || merchant.to_lowercase().contains("atm"))
@@ -2398,6 +2423,10 @@ pub(crate) fn parse_upi_notification_detailed(text: &str) -> Option<(ParsedPayme
     // never emitted as `upi_ref`. Labelled refs are 8–32 chars.
     if upi_ref.is_none() {
         upi_ref = find_all(&UPI_REF_RE, clean).into_iter().find_map(|m| {
+            let prefix = prefix_of(clean, m.start()).to_lowercase();
+            if prefix.ends_with("refund ") || prefix.ends_with("refund\t") {
+                return None;
+            }
             let caps = UPI_REF_RE.captures(m.as_str())?;
             let value = caps.get(1)?.as_str();
             value
@@ -2417,6 +2446,13 @@ pub(crate) fn parse_upi_notification_detailed(text: &str) -> Option<(ParsedPayme
             // is ever lifted; min() clamps to a valid end boundary.
             let window_end = clean.ceil_char_boundary(m.end().saturating_add(30).min(clean.len()));
             let window = span_of(clean, window_start, window_end).to_lowercase();
+            if window.contains("jiofixedvoice")
+                || window.contains("fixedvoice")
+                || window.contains("voice number")
+                || window.contains("refund ref")
+            {
+                continue;
+            }
             if !window.contains("ref")
                 && !window.contains("utr")
                 && !window.contains("upi")
@@ -2520,7 +2556,7 @@ pub(crate) fn parse_upi_notification_detailed(text: &str) -> Option<(ParsedPayme
     // narration source carries this signal; the 12–16 char band is where
     // bank-side cuts land ("Bihar School Exa"), and it stays info-only.
     let merchant_truncated_suspect =
-        narration_merchant && (12..=16).contains(&merchant.chars().count());
+        narration_merchant && (12..=20).contains(&merchant.chars().count());
     Some((
         ParsedPayment {
             amount_paise,

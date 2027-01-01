@@ -7,7 +7,7 @@
 //! signature (legacy Kotlin parser `BankParserFactory` order: specific senders first,
 //! generic fallback last).
 
-use crate::parser::{ParsedPayment, parse_upi_notification};
+use crate::parser::ParsedPayment;
 
 /// A parsed capture with provenance. Mirrors the legacy Kotlin parser's `ParsedTransaction`:
 /// sender + timestamp travel WITH the payment, not in a sidecar inbox line.
@@ -37,41 +37,11 @@ pub struct ParsedTransaction {
 pub const MAX_BODY_BYTES: usize = crate::parser::MAX_INPUT_BYTES;
 
 /// Resolves the issuing bank name from TRAI DLT 6-character sender ID headers
-/// (e.g. "AD-HDFCBK-T" -> "HDFC", "VM-ICICIB" -> "ICICI", "BZ-SBIINB-T" -> "SBI").
+/// Resolves a canonical bank name using exact DLT sender-core matching
+/// (no substring spoofs such as `VM-FEDEX-S` -> Federal Bank or
+/// `AD-BOBBLE-S` -> BOB).
 pub fn resolve_bank_from_sender(sender: &str) -> Option<&'static str> {
-    let clean = sender.trim().to_uppercase();
-    // Strip telecom circle prefix if present (e.g. "AD-HDFCBK" -> "HDFCBK")
-    let core = if let Some(idx) = clean.find('-') {
-        let remainder = &clean[idx + 1..];
-        remainder.split('-').next().unwrap_or(remainder)
-    } else {
-        &clean
-    };
-
-    match core {
-        s if s.contains("HDFC") => Some("HDFC"),
-        s if s.contains("SBI") => Some("SBI"),
-        s if s.contains("ICICI") => Some("ICICI"),
-        s if s.contains("AXIS") => Some("Axis"),
-        s if s.contains("KOTAK") || s.contains("KBANK") => Some("Kotak"),
-        s if s.contains("PNB") => Some("PNB"),
-        s if s.contains("BOB") => Some("BOB"),
-        s if s.contains("CANARA") || s.contains("CANBNK") || s.contains("CANRAB") => {
-            Some("Canara Bank")
-        }
-        s if s.contains("UNIONB") || s.contains("UBI") => Some("Union Bank"),
-        s if s.contains("IDFC") || s.contains("FIRSTB") => Some("IDFC"),
-        s if s.contains("INDUS") || s.contains("INDSIN") => Some("IndusInd"),
-        s if s.contains("FED") => Some("Federal Bank"),
-        s if s.contains("YESB") => Some("Yes Bank"),
-        s if s.contains("INDBNK") || s.contains("INDIAB") => Some("Indian Bank"),
-        s if s.contains("BOIND") || s.contains("BOITXN") => Some("Bank of India"),
-        s if s.contains("CBI") || s.contains("CENTBK") => Some("Central Bank of India"),
-        s if s.contains("RBL") || s.contains("RATNAK") => Some("RBL"),
-        s if s.contains("ONECRD") || s.contains("FPLONE") => Some("OneCard"),
-        s if s.contains("SCAPIA") => Some("Scapia"),
-        _ => None,
-    }
+    crate::banks::resolve_bank_name(sender)
 }
 
 /// ASCII-case-insensitive substring check without allocating a lowercased
@@ -92,6 +62,16 @@ fn contains_ascii_ci(haystack: &str, needle: &str) -> bool {
 
 /// Sender-aware parse. Today every sender routes to the generic backend.
 pub fn parse(sms_body: &str, sender: &str, timestamp_ms: i64) -> Option<ParsedTransaction> {
+    parse_detailed(sms_body, sender, timestamp_ms).map(|(tx, _)| tx)
+}
+
+/// Sender-aware parse that also returns the parser's confidence signals in
+/// one regex pass so `outcome::parse_outcome` does not re-parse the body.
+pub(crate) fn parse_detailed(
+    sms_body: &str,
+    sender: &str,
+    timestamp_ms: i64,
+) -> Option<(ParsedTransaction, crate::parser::ParseSignals)> {
     // C5: sender joins the body under the same 16 KB cap — an oversize
     // sender is a paste-attack/corrupt read, never a booking.
     if sms_body.len() > MAX_BODY_BYTES
@@ -136,23 +116,33 @@ pub fn parse(sms_body: &str, sender: &str, timestamp_ms: i64) -> Option<ParsedTr
             }
         }
     }
-    let mut payment = parse_upi_notification(sms_body)?;
     let sender_norm = sender.trim().to_uppercase();
+    let (mut payment, signals) = match crate::parser::parse_upi_notification_detailed(sms_body) {
+        Some(pair) => pair,
+        None => (
+            crate::banks::parse_bank_sms(&sender_norm, sms_body)?,
+            crate::parser::ParseSignals::default(),
+        ),
+    };
 
-    // Enrich missing bank_name from DLT sender header if body was anonymous
+    // Enrich missing bank_name from DLT sender header or bank registry if body was anonymous
     if payment.bank_name.is_none()
         && let Some(bank) = resolve_bank_from_sender(&sender_norm)
+            .or_else(|| crate::banks::resolve_bank_name(&sender_norm))
     {
         payment.bank_name = Some(bank.to_string());
     }
 
     let content_hash = content_hash(&payment);
-    Some(ParsedTransaction {
-        payment,
-        sender: sender_norm,
-        timestamp_ms,
-        content_hash,
-    })
+    Some((
+        ParsedTransaction {
+            payment,
+            sender: sender_norm,
+            timestamp_ms,
+            content_hash,
+        },
+        signals,
+    ))
 }
 
 /// Max batch size. Per-item bytes are already capped by MAX_BODY_BYTES; this

@@ -45,6 +45,19 @@ pub enum CaptureDecision {
         /// Write the candidate ref onto the matched row (it had none).
         backfill_ref: bool,
     },
+    /// Soft-deleted row matched by `upi_ref` (trim+NOCASE) or `content_hash`
+    /// (ignoring `None` and `Some(0)`). Blocks resurrection.
+    SkipDeleted,
+}
+
+/// One candidate row for `decide_capture_batch`.
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct CaptureCandidate {
+    pub upi_ref: Option<String>,
+    pub amount_paise: i64,
+    pub is_income: bool,
+    pub txn_ms: i64,
+    pub content_hash: Option<u64>,
 }
 
 /// ±5 min cross-channel window, millis. Matches the Kotlin background window.
@@ -55,6 +68,15 @@ pub const CROSS_CHANNEL_WINDOW_MS: i64 = 30 * 60 * 1000;
 /// Compared in TRUNCATED seconds to mirror Dart `.inSeconds.abs() <= 300`
 /// (audit: millis `<= 300_000` diverges on the 300.001–300.999 s sliver).
 pub const DRIFT_SECS: i64 = 300;
+
+/// Single source of truth for the dedupe window in milliseconds (`DRIFT_SECS * 1000`).
+pub fn dedupe_window_ms() -> i64 {
+    DRIFT_SECS * 1000
+}
+
+fn valid_hash(h: Option<u64>) -> Option<u64> {
+    h.filter(|&v| v != 0)
+}
 
 fn valid_ref(r: Option<&str>) -> Option<&str> {
     r.map(str::trim).filter(|s| !s.is_empty())
@@ -102,9 +124,10 @@ pub fn decide_capture(
     existing: &[ExistingRow],
 ) -> CaptureDecision {
     let cand = valid_ref(candidate_ref);
+    let cand_hash = valid_hash(candidate_hash);
     let live = |r: &ExistingRow| !r.is_deleted;
 
-    // 1. Exact-ref gate (case-insensitive).
+    // 1. Exact-ref gate (case-insensitive) on live rows.
     if let Some(c) = cand
         && existing
             .iter()
@@ -115,13 +138,25 @@ pub fn decide_capture(
         };
     }
 
+    // 1b. Deleted-row resurrection block (v0.4): soft-deleted row with same
+    // `upi_ref` (trim+NOCASE) or same valid `content_hash` (ignoring None/0)
+    // blocks re-capture regardless of window or amount.
+    if existing.iter().filter(|r| r.is_deleted).any(|r| {
+        (cand.is_some() && ref_matches(r.upi_ref.as_deref(), cand))
+            || (cand_hash.is_some() && valid_hash(r.content_hash) == cand_hash)
+    }) {
+        return CaptureDecision::SkipDeleted;
+    }
+
     // 2. Content-hash gate: exact redelivery WITHIN the window, no ref needed.
     // Window-bound (audit): same content far apart in time is a genuine repeat
     // payment, not a redelivery — don't drop real spends. A carried ref is
     // backfilled onto the un-ref'd stored row (same content = same payment).
-    if let Some(h) = candidate_hash
+    if let Some(h) = cand_hash
         && let Some(r) = existing.iter().find(|r| {
-            live(r) && r.content_hash == Some(h) && r.txn_ms.abs_diff(txn_ms) <= WINDOW_MS as u64
+            live(r)
+                && valid_hash(r.content_hash) == Some(h)
+                && r.txn_ms.abs_diff(txn_ms) <= WINDOW_MS as u64
         })
     {
         let backfill_ref = cand.is_some() && valid_ref(r.upi_ref.as_deref()).is_none();
@@ -156,9 +191,9 @@ pub fn decide_capture(
             // content hash, or both sides ref-less and unhashed (legacy rows).
             // A ref-less stored row + a ref'd candidate with a DIFFERENT hash
             // is a genuine back-to-back same-amount tap → insert, don't eat it.
-            let same_content = candidate_hash.is_some()
-                && dup.content_hash.is_some()
-                && candidate_hash == dup.content_hash;
+            let same_content = cand_hash.is_some()
+                && valid_hash(dup.content_hash).is_some()
+                && cand_hash == valid_hash(dup.content_hash);
             let both_ref_less_unhashed =
                 cand.is_none() && valid_ref(dup.upi_ref.as_deref()).is_none();
             if same_content || both_ref_less_unhashed {
@@ -169,6 +204,47 @@ pub fn decide_capture(
     }
 
     CaptureDecision::Insert
+}
+
+/// Batch dedupe mirroring pool semantics:
+/// - Processes candidates newest-first (`txn_ms` descending).
+/// - Stages each `Insert` decision into the pool so later items see it.
+/// - Preserves deferred `backfill_ref` flag on `Skip`.
+/// - Returns decisions aligned to the caller's original `candidates` order.
+pub fn decide_capture_batch(
+    candidates: &[CaptureCandidate],
+    existing: &[ExistingRow],
+) -> Vec<CaptureDecision> {
+    let mut order: Vec<usize> = (0..candidates.len()).collect();
+    order.sort_by(|&a, &b| candidates[b].txn_ms.cmp(&candidates[a].txn_ms));
+
+    let mut pool = existing.to_vec();
+    let mut decisions = vec![CaptureDecision::Insert; candidates.len()];
+
+    for idx in order {
+        let c = &candidates[idx];
+        let decision = decide_capture(
+            c.upi_ref.as_deref(),
+            c.amount_paise,
+            c.is_income,
+            c.txn_ms,
+            c.content_hash,
+            &pool,
+        );
+        if decision == CaptureDecision::Insert {
+            pool.push(ExistingRow {
+                upi_ref: c.upi_ref.clone(),
+                amount_paise: c.amount_paise,
+                is_income: c.is_income,
+                txn_ms: c.txn_ms,
+                is_deleted: false,
+                content_hash: c.content_hash,
+            });
+        }
+        decisions[idx] = decision;
+    }
+
+    decisions
 }
 
 #[cfg(test)]
@@ -201,12 +277,12 @@ mod tests {
             decide_capture(Some("ABC12345"), 45000, false, 2000, Some(7), &ex),
             CaptureDecision::Insert
         );
-        // Deleted rows don't block: re-capture after deletion inserts.
+        // Deleted rows block resurrection (v0.4).
         let mut del = ex.clone();
         del[0].is_deleted = true;
         assert_eq!(
             decide_capture(Some("t2408123456"), 45000, false, 2000, Some(7), &del),
-            CaptureDecision::Insert
+            CaptureDecision::SkipDeleted
         );
     }
 
@@ -315,12 +391,12 @@ mod tests {
             ),
             CaptureDecision::Insert
         );
-        // Same hash on a soft-deleted row → re-captures.
+        // Same hash on a soft-deleted row blocks resurrection (v0.4).
         let mut del = ex.clone();
         del[0].is_deleted = true;
         assert_eq!(
             decide_capture(None, 45000, false, 100_000 + 3_600_000, Some(99), &del),
-            CaptureDecision::Insert
+            CaptureDecision::SkipDeleted
         );
     }
 
