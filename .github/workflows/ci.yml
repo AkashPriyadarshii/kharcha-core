@@ -52,6 +52,10 @@ jobs:
     name: cargo-audit
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    # rustsec/audit-check creates a check run; workflow default is contents: read.
+    permissions:
+      contents: read
+      checks: write
     steps:
       - uses: actions/checkout@v4
         with:
