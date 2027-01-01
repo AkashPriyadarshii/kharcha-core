@@ -202,6 +202,9 @@ fn valid_text(s: &str, max_len: usize) -> bool {
 
 fn condition_valid(c: &UserCondition) -> bool {
     match (c.field, c.op, &c.value) {
+        (RuleField::Bank, RuleOp::Eq, RuleValue::Text { value }) => {
+            value.trim().chars().count() <= MAX_RULE_TEXT_LEN
+        }
         (
             RuleField::Merchant
             | RuleField::PaymentMethod
@@ -271,6 +274,9 @@ fn eval_condition(c: &UserCondition, tx: &RuleTx) -> bool {
             eval_text(tx.note.as_deref().unwrap_or(""), c.op, value)
         }
         (RuleField::Category, RuleValue::Text { value }) => eval_text(&tx.category, c.op, value),
+        (RuleField::Bank, RuleValue::Text { value }) if c.op == RuleOp::Eq => {
+            eval_text(tx.bank.as_deref().unwrap_or(""), c.op, value)
+        }
         (RuleField::Bank, RuleValue::Text { value }) => tx
             .bank
             .as_deref()

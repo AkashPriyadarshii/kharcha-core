@@ -550,6 +550,62 @@ fn category_bank_mask_reject_invalid_ops_and_values() {
                 },
             )],
         ),
+        rule(
+            "bank_contains_empty",
+            1,
+            100,
+            vec![cond(
+                RuleField::Bank,
+                RuleOp::Contains,
+                RuleValue::Text { value: "".into() },
+            )],
+        ),
+        rule(
+            "mask_eq_empty",
+            1,
+            100,
+            vec![cond(
+                RuleField::Mask,
+                RuleOp::Eq,
+                RuleValue::Text { value: "".into() },
+            )],
+        ),
     ];
     assert!(evaluate_user_rules(&invalid_rules, &tx).is_none());
+}
+
+#[test]
+fn bank_eq_empty_matches_none_and_blank_only() {
+    let r = rule(
+        "bank_empty",
+        1,
+        100,
+        vec![cond(
+            RuleField::Bank,
+            RuleOp::Eq,
+            RuleValue::Text { value: "".into() },
+        )],
+    );
+
+    let mut tx_none = base_tx();
+    tx_none.bank = None;
+    assert_eq!(
+        evaluate_user_rules(std::slice::from_ref(&r), &tx_none)
+            .unwrap()
+            .rule_id,
+        "bank_empty"
+    );
+
+    let mut tx_blank = base_tx();
+    tx_blank.bank = Some("   ".into());
+    assert_eq!(
+        evaluate_user_rules(std::slice::from_ref(&r), &tx_blank)
+            .unwrap()
+            .rule_id,
+        "bank_empty"
+    );
+
+    let mut tx_hdfc = base_tx();
+    tx_hdfc.bank = Some("HDFC".into());
+    assert!(evaluate_user_rules(&[r], &tx_hdfc).is_none());
 }
